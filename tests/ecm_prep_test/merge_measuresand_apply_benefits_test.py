@@ -279,13 +279,16 @@ def test_data():
         },
         "cost": {
             "stock": {
+                # Envelope cost increments are summed across the envelope measure's components
+                # (windows conduction: $0/home; wall: $0.50/home), such that the 10 HVAC units
+                # in the package carry $0.50/unit more than the HVAC-only cost of 25
                 "total": {
                     "baseline": {"2009": 25, "2010": 25},
-                    "efficient": {"2009": 27.5, "2010": 27.5},
+                    "efficient": {"2009": 30, "2010": 30},
                 },
                 "competed": {
                     "baseline": {"2009": 25, "2010": 25},
-                    "efficient": {"2009": 27.5, "2010": 25},
+                    "efficient": {"2009": 30, "2010": 25},
                 },
             },
             "energy": {

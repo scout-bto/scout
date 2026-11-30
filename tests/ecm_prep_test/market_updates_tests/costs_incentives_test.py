@@ -4,24 +4,23 @@
 
 import os
 import copy
+import pytest
 from scout.ecm_prep import Measure
 from scout.ecm_prep_vars import UsefulVars, UsefulInputFiles
-from tests.ecm_prep_test.common import dict_check
+from tests.ecm_prep_test.common import dict_check, NullOpts
 
 
-def run_incentive_case(market_test_data, incentives, aeo_ashp=None):
-    """Run a measure through 'fill_mkts' with the given state incentive rows.
+def incentive_setup(market_test_data, incentives):
+    """Set up handyvars/options for running a measure through 'fill_mkts' with state incentives.
 
     Args:
         market_test_data (dict): Sample market test data.
         incentives (list): Exploded state incentive rows (see UsefulVars.import_state_data).
-        aeo_ashp (dict): Optional existing (AEO-based) heating ASHP incentive by year, which
-            incentive modifications of type 'extend' build on, e.g., {"2009": 1000, "2010": 0}.
 
     Returns:
-        Master microsegment stock costs (after incentives) for 'Max adoption potential'.
+        Handyvars (with incentives, prices, and conversions seeded), options, and the sample
+        measure whose user options should be used.
     """
-
     # Initialize dummy measure with state-level inputs to draw from
     base_state_meas = market_test_data["ok_tpmeas_partchk_state_in"][0]
     # Pull handyvars from first sample measure and set year range
@@ -54,6 +53,24 @@ def run_incentive_case(market_test_data, incentives, aeo_ashp=None):
     # Options: split fuel reporting + pick Max adoption potential
     opts = copy.deepcopy(market_test_data["opts_state"])
     opts.adopt_scn_usr = ["Max adoption potential"]
+    return hv, opts, base_state_meas
+
+
+def run_incentive_case(market_test_data, incentives, aeo_ashp=None):
+    """Run a measure through 'fill_mkts' with the given state incentive rows.
+
+    Args:
+        market_test_data (dict): Sample market test data.
+        incentives (list): Exploded state incentive rows (see UsefulVars.import_state_data).
+        aeo_ashp (dict): Optional existing (AEO-based) heating ASHP incentive by year, which
+            incentive modifications of type 'extend' build on, e.g., {"2009": 1000, "2010": 0}.
+
+    Returns:
+        Master microsegment stock costs (after incentives) for 'Max adoption potential'.
+    """
+
+    hv, opts, base_state_meas = incentive_setup(market_test_data, incentives)
+    years = [str(y) for y in hv.aeo_years]
 
     # Baseline microsegments (STATE: CA, SFH)
     mseg_in = {
@@ -757,3 +774,199 @@ def test_elec_upgrade_costs(market_test_data):
             measure.markets["Max adoption potential"]["master_mseg"]["stock"],
             user_master_mseg_stock,
         )
+
+
+def run_envelope_incentive_case(market_test_data, incentives, end_use="heating",
+                                structure_type="existing"):
+    """Run an envelope (wall) measure through 'fill_mkts' with the given state incentive rows.
+
+    Args:
+        market_test_data (dict): Sample market test data.
+        incentives (list): Exploded state incentive rows (see UsefulVars.import_state_data).
+        end_use (str): End use segment the measure applies to ('heating' or 'cooling').
+        structure_type (str): Building vintage the measure applies to.
+
+    Returns:
+        Competed per unit (per home) stock costs of the efficient and baseline cases in 2010, and
+        the competed measure stock in that year.
+    """
+    hv, opts, base_state_meas = incentive_setup(market_test_data, incentives)
+    years = [str(y) for y in hv.aeo_years]
+
+    def yrs(val):
+        return {y: val for y in years}
+
+    # Baseline microsegments (STATE: CA, SFH) and envelope demand segments
+    mseg_in = {"CA": {"single family home": {
+        "total square footage": yrs(2), "total homes": yrs(1000), "new homes": yrs(50),
+        "electricity": {eu: {"demand": {"wall": {"stock": "NA", "energy": yrs(100.0)}}}
+                        for eu in ("heating", "cooling")}}}}
+    # C/P/L for the baseline wall (R-10, costing $2/ft^2 floor), identical for all end uses
+    wall_cpl = {
+        "performance": {"typical": yrs(10), "best": yrs(10), "units": "R value", "source": "stub"},
+        "installed cost": {"typical": yrs(2), "best": yrs(2), "units": "2014$/ft^2 floor",
+                           "source": "stub"},
+        "lifetime": {"average": yrs(30), "range": yrs(5), "units": "years", "source": "stub"},
+        "consumer choice": {
+            "competed market share": {
+                "source": "stub", "model type": "logistic regression",
+                "parameters": {"b1": yrs("NA"), "b2": yrs("NA")}},
+            "competed market": {
+                "source": "stub", "model type": "bass diffusion",
+                "parameters": {"p": "NA", "q": "NA"}}}}
+    cpl_in = {"pacific": {"single family home": {"electricity": {
+        eu: {"demand": {"wall": copy.deepcopy(wall_cpl)}} for eu in ("heating", "cooling")}}}}
+    # Measure: R-20 wall costing $3/ft^2 floor
+    meas_def = {
+        "name": "sample envelope measure with user-defined incentives",
+        "measure_type": "full service",
+        "market_entry_year": None, "market_exit_year": None,
+        "climate_zone": ["CA"], "bldg_type": "single family home",
+        "structure_type": [structure_type], "end_use": [end_use], "fuel_type": ["electricity"],
+        "fuel_switch_to": None, "technology": ["wall"],
+        "energy_efficiency": 20, "energy_efficiency_units": "R value",
+        "installed_cost": 3, "cost_units": "2014$/ft^2 floor", "product_lifetime": 30,
+        "market_scaling_fractions": None, "market_scaling_fractions_source": None}
+    measure = Measure(os.getcwd(), hv, None, base_state_meas.usr_opts, **meas_def)
+    measure.fill_mkts(
+        mseg_in, cpl_in, market_test_data["convert_data"], market_test_data["tsv_data"], opts,
+        ctrb_ms_pkg_prep=[], tsv_data_nonfs=None)
+    mk = measure.markets["Max adoption potential"]["master_mseg"]
+    stk = mk["stock"]["competed"]["measure"]["2010"]
+    cost_eff, cost_base = [
+        mk["cost"]["stock"]["competed"][x]["2010"] for x in ["efficient", "baseline"]]
+    return cost_eff / stk, cost_base / mk["stock"]["competed"]["all"]["2010"], stk
+
+
+def envelope_incentive_row(rebate, credit, frac, program="env-prog", perf=20, eu="heating",
+                           vint="existing", start=2010):
+    """Exploded incentive row for CA SFH wall insulation (21 fields, program id at [10])."""
+    return ["CA", "single family home", vint, eu, "wall", "electricity", "electricity", "no",
+            "replace", "non-federal", program, False, 0, perf, "R value", credit, rebate,
+            "$/home", start, 2050, frac]
+
+
+def test_envelope_incentives(market_test_data):
+    """Test that state incentives for envelope (wall) measures are applied to measure costs.
+
+    Notes:
+        The sample measure (R-20 wall) costs $6000 per home against $4000 for the baseline wall
+        (R-10). Incentives reduce only the measure's cost; they apply to the end use (heating) and
+        vintage (existing) they are specified for, and the program/tier rules for other
+        technologies (stacked tiers, credit caps) hold for envelope technologies as well.
+    """
+    meas_base, meas_cost = 4000, 6000
+
+    def costs(incentives, **kwargs):
+        meas, base, stock = run_envelope_incentive_case(market_test_data, incentives, **kwargs)
+        # Baseline cost is never changed by an incentive for the measure's technology
+        assert base == pytest.approx(meas_base)
+        return meas
+
+    # Control: no incentives
+    assert costs([]) == pytest.approx(meas_cost)
+    # Rebate-limited: 100% credit capped by a $1600 rebate, applicable to half of homes
+    assert costs([envelope_incentive_row(1600, 100, 0.5)]) == pytest.approx(
+        meas_cost - 0.5 * 1600)
+    # Credit-limited: 10% credit on $6000 ($600) is below the $1600 rebate cap
+    assert costs([envelope_incentive_row(1600, 10, 1)]) == pytest.approx(meas_cost - 600)
+    # Tiers of one program with different applicable fractions (e.g., income-based tiers) stack:
+    # 31.86% of homes receive the full 100% credit up to $1600; 32.01% receive a 50% credit up to
+    # $1600 (50% of $6000 is $3000)
+    assert costs([envelope_incentive_row(1600, 100, 0.3186),
+                  envelope_incentive_row(1600, 50, 0.3201)]) == pytest.approx(
+        meas_cost - (0.3186 * 1600 + 0.3201 * 1600))
+    # Incentive that exceeds the incremental cost can push the measure cost below the baseline's
+    assert costs([envelope_incentive_row(5000, 100, 1)]) == pytest.approx(meas_cost - 5000)
+    # Incentives specified for heating do not apply to a measure in the cooling end use or to one
+    # that only applies to new homes
+    heating_incentive = [envelope_incentive_row(1600, 100, 0.5)]
+    assert costs(heating_incentive, end_use="cooling") == pytest.approx(meas_cost)
+    assert costs(heating_incentive, structure_type="new") == pytest.approx(meas_cost)
+    # Performance threshold: an R-30 requirement is not met by the R-20 measure
+    assert costs([envelope_incentive_row(1600, 100, 1, perf=30)]) == pytest.approx(meas_cost)
+
+
+def test_reference_envelope_incentive_rows(tmp_path):
+    """Test that reference envelope incentives are imported for every envelope segment fuel.
+
+    Notes:
+        Envelope (demand) segments exist for each heating fuel, and 'all' fuel entries in a
+        reference incentives CSV must expand such that incentives match each of them (matching
+        requires the switched-to and base fuel of an incentive row to equal the segment fuel).
+        Uses a synthetic CSV in 'tmp_path' so future data updates to 'incentives.csv' cannot
+        invalidate row-count assertions.
+    """
+    import csv
+
+    opts = copy.deepcopy(NullOpts().opts)
+    opts.incentive_levels = "reference"
+    handyfiles = UsefulInputFiles(opts)
+    with open(handyfiles.incentives, newline="", encoding="utf-8-sig") as f:
+        hdr = next(csv.reader(f))
+
+    cz_wall = ("IECC_CZ1:13; IECC_CZ2:13; IECC_CZ3:20; IECC_CZ4:30; "
+               "IECC_CZ5:30; IECC_CZ6:30; IECC_CZ7:30; IECC_CZ8:30")
+    cz_roof = ("IECC_CZ1:30; IECC_CZ2:49; IECC_CZ3:49; IECC_CZ4:60; "
+               "IECC_CZ5:60; IECC_CZ6:60; IECC_CZ7:60; IECC_CZ8:60")
+    cz_win = ("IECC_CZ1:5.0; IECC_CZ2:5.0; IECC_CZ3:5.0; IECC_CZ4:5.0; "
+              "IECC_CZ5:5.0; IECC_CZ6:5.0; IECC_CZ7:5.0; IECC_CZ8:5.0")
+
+    def make_row(**over):
+        r = {c: "" for c in hdr}
+        r.update({
+            "scenario": "reference", "building type(s)": "single family home",
+            "building vintage(s)": "existing", "end use(s)": "heating",
+            "fuel type(s)": "all", "base fuel": "all", "modification": "replace",
+            "scope": "non-federal", "performance units": "R value",
+            "rebate units": "$/home", "start year": "2025", "end year": "2031",
+        })
+        r.update(over)
+        return r
+
+    csv_path = tmp_path / "incentives.csv"
+    with open(csv_path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=hdr)
+        w.writeheader()
+        w.writerows([
+            make_row(**{"state(s)": "AZ", "building type(s)": "all residential", "tech(s)": "wall",
+                        "performance level": cz_wall, "credit pct": "100", "rebate amount": "1600",
+                        "applicable fraction": "0.3186", "program id": "AZ-hear"}),
+            make_row(**{"state(s)": "AZ", "building type(s)": "all residential", "tech(s)": "wall",
+                        "performance level": cz_wall, "credit pct": "50", "rebate amount": "1600",
+                        "applicable fraction": "0.3201", "program id": "AZ-hear"}),
+            make_row(**{"state(s)": "CO", "tech(s)": "roof", "performance level": cz_roof,
+                        "credit pct": "30", "rebate amount": "500",
+                        "applicable fraction": "0.4749", "program id": "CO-roof"}),
+            make_row(**{"state(s)": "MA", "tech(s)": "windows conduction",
+                        "performance level": cz_win, "rebate amount": "900",
+                        "applicable fraction": "0.8061", "program id": "MA-win"}),
+        ])
+    handyfiles.incentives = csv_path
+
+    hvobj = UsefulVars(os.getcwd(), handyfiles, opts)
+    valid_regions = ["AZ", "CO", "NC", "MA"]
+    hvobj.import_state_data(handyfiles, ["incentives"], valid_regions, opts)
+    envelope_fuels = ["electricity", "natural gas", "distillate", "other fuel"]
+
+    def rows(state, bldg, tech, fuel):
+        """Heating incentive rows for a state/building type, existing homes, tech, and fuel."""
+        return [x for x in hvobj.incentives_by_key.get((state, bldg, "existing"), []) if (
+            x[3] == "heating" and x[4] == tech and x[5] == fuel and x[6] == fuel)]
+
+    for fuel in envelope_fuels:
+        # AZ wall insulation: two income tiers, 100% and 50% credits capped at $1600
+        az_wall = rows("AZ", "single family home", "wall", fuel)
+        assert sorted(x[15] for x in az_wall) == [50.0, 100.0]
+        assert all(x[16] == 1600.0 and x[17] == "$/home" and x[18] <= 2026 for x in az_wall)
+        assert all(0 < x[20] < 1 for x in az_wall)
+        # CO roof and MA window rebates
+        assert len(rows("CO", "single family home", "roof", fuel)) == 1
+        assert len(rows("MA", "single family home", "windows conduction", fuel)) == 1
+        # Unlisted state has no rows
+        assert rows("NC", "single family home", "wall", fuel) == []
+    # All envelope incentive rows carry the performance units of the envelope measures
+    for st in valid_regions:
+        for x in hvobj.incentives_by_key.get((st, "single family home", "existing"), []):
+            if x[4] in ("wall", "roof", "windows conduction"):
+                assert x[14] == "R value"

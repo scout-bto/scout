@@ -11581,55 +11581,6 @@ class MeasurePackage(Measure):
         # it is looped through and updated
         mseg_dat_rec = [{} for n in range(len(self.contributing_ECMs_eqp))]
 
-        # When a user wishes to package envelope costs with equipment costs
-        # in a package, pull a common set of measure-captured stock figures
-        # to use in calculating the envelope costs to add to the package
-        # later, across all equipment measures in the package
-        if opts.pkg_env_costs is not False and len(
-                self.contributing_ECMs_env) > 0:
-            # Initialize dict of common stock data for all equipment
-            # measures in the package
-            common_stk = {a_s: {} for a_s in self.handyvars.adopt_schemes_prep}
-            # Loop through all equipment measures in the package
-            for m in self.contributing_ECMs_eqp:
-                # Loop through all adoption scenarios
-                for a_s in self.handyvars.adopt_schemes_prep:
-                    # Shorthand deep copy of measure stock data. Use
-                    # _copy_dict_tree_shared_leaves instead of copy.deepcopy: stk_cpy
-                    # is only ever read from below (via stk_cpy[cm]["stock"]
-                    # [met]["measure"][yr], a numeric leaf), never mutated in
-                    # place, so reference-sharing the leaves is safe.
-                    stk_cpy = _copy_dict_tree_shared_leaves(m.markets[a_s][
-                        "mseg_adjust"]["contributing mseg keys and values"])
-                    # Loop through all contributing msegs for measure
-                    for cm in stk_cpy.keys():
-                        # If contributing mseg is not already
-                        # represented in the common measure-captured stock
-                        # data, add stock data for measure/adoption scn./
-                        # contributing mseg
-                        if cm not in common_stk.keys():
-                            common_stk[a_s][cm] = {met: {yr: stk_cpy[
-                                cm]["stock"][met]["measure"][yr]
-                                for yr in self.handyvars.aeo_years} for
-                                met in ["total", "competed"]}
-                        # If contributing mseg is already represented
-                        # in the common stock data, add stock data for
-                        # contributing measure/adoption scn./contributing mseg
-                        # only if the data values are higher than those already
-                        # stored (e.g., pull the highest measure-captured
-                        # stock values from equipment measures to use in
-                        # adding envelope costs to the package later)
-                        else:
-                            common_stk[a_s][cm] = {met: {yr: stk_cpy[
-                                cm]["stock"][met]["measure"][yr] if
-                                stk_cpy[cm]["stock"][met]["measure"][yr] >
-                                common_stk[a_s][cm][met][yr] else
-                                common_stk[a_s][cm][met][yr]
-                                for yr in self.handyvars.aeo_years} for
-                                met in ["total", "competed"]}
-        else:
-            common_stk = None
-
         # Loop through each measure and either adjust and record its attributes
         # for further processing or directly add its attributes to the merged
         # package measure definition
@@ -11846,7 +11797,7 @@ class MeasurePackage(Measure):
                         self.merge_htcl_overlaps(
                             msegs_meas_fin[cm], cm, adopt_scheme, mseg_out_break_fin,
                             m[adopt_scheme]["name"], m[adopt_scheme]["fuel_switch_to"], fs_eff_splt,
-                            key_list, opts, common_stk, out_cz, out_bldg, out_eu, out_fuel_save,
+                            key_list, opts, out_cz, out_bldg, out_eu, out_fuel_save,
                             out_fuel_gain)
                     # Apply any additional energy savings and/or installed cost
                     # benefits from packaging
@@ -11879,31 +11830,12 @@ class MeasurePackage(Measure):
                         msegs_pkg_fin[cm] = self.add_keyvals(
                             msegs_pkg_fin[cm], msegs_meas_fin[cm])
 
-                    # Add linked costs for the given mseg, if applicable
-                    if adopt_scheme == "Technical potential":
-                        # Pull factors that were used to align current cm's stock values with that
-                        # of the anchor segment to ensure apples-to-apples cost comparisons
-                        if "paired heat/cool mseg adjustments" in \
-                            m[adopt_scheme]["microsegments"].keys() and \
-                            cm in m[adopt_scheme]["microsegments"][
-                                "paired heat/cool mseg adjustments"][
-                                "linked cost adjustments"].keys():
-                            stk_cap_fact, lnkd_cost_adj_fact = [
-                                m[adopt_scheme]["microsegments"][
-                                    "paired heat/cool mseg adjustments"][
-                                    "linked cost adjustments"][cm][x]
-                                for x in ["capacity factor", "stock alignment"]]
-                            # Set flags for exclusions from linked cost calculations
-                            rmv_hp_dblct_base_stkcosts, rmv_hp_dblct_meas_stkcosts, \
-                                rmv_scnd_hvac_stkcosts, rmv_lnkd_tech_costs = \
-                                self.set_lnkd_cost_exclude(key_list)
-                            # Record linked costs
-                            self.rec_lnkd_costs(
-                                adopt_scheme, key_list, cm, msegs_pkg_fin[cm],
-                                rmv_hp_dblct_meas_stkcosts, rmv_scnd_hvac_stkcosts,
-                                rmv_lnkd_tech_costs, opts, stk_cap_fact, lnkd_cost_adj_fact,
-                                dmd_meas=False, is_in_package=False)
-                            pass
+                    # Note: linked costs for the package are not recomputed here; by this point
+                    # the stock of linked (non-anchor) segments has been zeroed in the individual
+                    # measure data (anchoring stock on e.g. heating segments), which would prevent
+                    # per unit linked costs from being calculated. Instead, linked costs that were
+                    # recorded for the individual measures are carried over once all measures are
+                    # merged (see 'carry_over_lnkd_costs' below).
                 # Generate a dictionary including data on how much of the
                 # packaged measure's baseline energy/carbon/cost is attributed
                 # to each of the output climate zones, building types, and end
@@ -11960,6 +11892,11 @@ class MeasurePackage(Measure):
         # Generate a packaged master microsegment based on the contributing
         # microsegment information defined above
         for adopt_scheme in self.handyvars.adopt_schemes_prep:
+            # Carry over linked costs (e.g., for the cooling equipment linked to an anchor heating
+            # segment) recorded for the equipment measures in the package; only recorded for the
+            # technical potential case, which is the basis for unit costs in competition
+            if adopt_scheme == "Technical potential":
+                self.carry_over_lnkd_costs(adopt_scheme)
             # Loop through all contributing microsegments for the packaged
             # measure and add to the packaged master microsegment
             for k in (self.markets[adopt_scheme]["mseg_adjust"][
@@ -11988,6 +11925,50 @@ class MeasurePackage(Measure):
                         "master_mseg"]["lifetime"]["baseline"][yr]
                         for m in life_avg_meas])
                     for yr in self.handyvars.aeo_years}
+
+    def carry_over_lnkd_costs(self, adopt_scheme):
+        """Carry linked costs recorded for a package's equipment measures over to the package.
+
+        Notes:
+            Equipment measures that link costs of one end use (e.g., cooling) to those of an anchor
+            end use (e.g., heating) record these linked per-unit costs when they are prepared. The
+            data cannot be re-derived from the individual measure data used to build a package,
+            because the stock of the linked segments has been zeroed in that data. Therefore, use
+            the costs recorded for each equipment measure, scaled to the package's anchor segment
+            stock (which may differ from that of the individual measure due to overlap
+            adjustments), and add costs across measures that link to the same anchor segment.
+
+        Args:
+            adopt_scheme (string): Assumed consumer adoption scenario.
+        """
+        mseg_adj_pkg = self.markets[adopt_scheme]["mseg_adjust"]
+        ctb_pkg = mseg_adj_pkg["contributing mseg keys and values"]
+        lnk_pkg = mseg_adj_pkg["linked mseg values"]
+        for m in self.contributing_ECMs_eqp:
+            mseg_adj_meas = m.markets[adopt_scheme]["mseg_adjust"]
+            ctb_meas = mseg_adj_meas["contributing mseg keys and values"]
+            # Measures without any linked cost data (e.g., no linked end uses) have nothing to carry
+            for anchor_key, lnk_vals in mseg_adj_meas.get("linked mseg values", {}).items():
+                # Linked costs can only be assigned to anchor segments in the package
+                if anchor_key not in ctb_pkg.keys() or anchor_key not in ctb_meas.keys():
+                    continue
+                stk_meas = ctb_meas[anchor_key]["stock"]["competed"]["measure"]
+                stk_pkg = ctb_pkg[anchor_key]["stock"]["competed"]["measure"]
+                # Scale per unit linked costs from the measure's to the package's anchor stock
+                scaled = {
+                    cost_key: {
+                        yr: (lnk_vals[cost_key][yr] * (stk_pkg[yr] / stk_meas[yr]))
+                        if stk_meas[yr] != 0 else 0
+                        for yr in self.handyvars.aeo_years}
+                    for cost_key in lnk_vals.keys()}
+                if anchor_key in lnk_pkg.keys():
+                    # Another measure in the package links costs to the same anchor segment
+                    for cost_key in scaled.keys():
+                        lnk_pkg[anchor_key][cost_key] = {
+                            yr: lnk_pkg[anchor_key][cost_key][yr] + scaled[cost_key][yr]
+                            for yr in self.handyvars.aeo_years}
+                else:
+                    lnk_pkg[anchor_key] = scaled
 
     def add_sectshape_energy(self, cm, sect_shape_init, add_energy,
                              fs_eff_splt_energy, fuel_switch_to):
@@ -12430,7 +12411,7 @@ class MeasurePackage(Measure):
         return msegs_meas, mseg_out_break_adj
 
     def merge_htcl_overlaps(self, msegs_meas, cm_key, adopt_scheme, mseg_out_break_adj, name_meas,
-                            fuel_switch_to, fs_eff_splt, key_list, opts, common_stk, out_cz,
+                            fuel_switch_to, fs_eff_splt, key_list, opts, out_cz,
                             out_bldg, out_eu, out_fuel_save, out_fuel_gain):
 
         """Adjust measure mseg data to address equip/env overlaps in package.
@@ -12454,8 +12435,6 @@ class MeasurePackage(Measure):
             key_list (list): List of keys with microsegment info. (primary/
                 secondary, region, bldg, fuel, end use, tech type, vintage).
             opts (object): Stores user-specified execution options.
-            common_stk (dict or NoneType): Common, pre-adjusted measure-
-                captured stock data for the current contributing microsegment.
             out_cz (string): Climate zone output breakout category for current mseg.
             out_bldg (string): Building type/vintage output breakout category for current mseg.
             out_eu (string): End-use output breakout category for current mseg.
@@ -12530,16 +12509,147 @@ class MeasurePackage(Measure):
             if opts.pkg_env_costs is not False and not all([
                     msegs_meas["stock"]["total"]["measure"][yr] == 0 for yr in
                     self.handyvars.aeo_years]):
-                mseg_cost_adj = self.add_env_costs_to_pkg(
-                    msegs_meas, adopt_scheme, htcl_key_match, key_list, cm_key,
-                    common_stk)
+                orig_eff_scost = msegs_meas["cost"]["stock"]["total"]["efficient"]
+                msegs_meas = self.add_env_costs_to_pkg(
+                    msegs_meas, adopt_scheme, htcl_key_match, key_list, cm_key)
+                if mseg_out_break_adj and "capital cost" in mseg_out_break_adj:
+                    aeo_years = self.handyvars.aeo_years
+                    added_env_scost = {
+                        yr: msegs_meas["cost"]["stock"]["total"]["efficient"][yr] -
+                        orig_eff_scost[yr] for yr in aeo_years}
+                    # Assign added incremental envelope stock cost to efficient and
+                    # savings capital cost breakouts; under fuel switching, stock and capital
+                    # cost map entirely to the switched-to fuel (listed first), otherwise to
+                    # the baseline fuel, if the end use is broken out by fuel
+                    fuel_keys = [out_fuel_gain, out_fuel_save]
+                    leaves = [
+                        self._cap_cost_leaf(
+                            mseg_out_break_adj["capital cost"][case], out_cz, out_bldg, out_eu,
+                            fuel_keys) for case in ["efficient", "savings"]]
+                    if any(lf is None for lf in leaves):
+                        raise ValueError(
+                            "Unable to locate capital cost breakout for envelope cost "
+                            "addition to package measure '" + str(name_meas) + "' (region '" +
+                            str(out_cz) + "', building '" + str(out_bldg) + "', end use '" +
+                            str(out_eu) + "'); candidate fuels " + str(fuel_keys) +
+                            " not found in breakout data")
+                    eff_leaf, save_leaf = leaves
+                    for yr in aeo_years:
+                        eff_leaf[yr] = eff_leaf.get(yr, 0) + added_env_scost[yr]
+                        save_leaf[yr] = save_leaf.get(yr, 0) - added_env_scost[yr]
 
         return msegs_meas, mseg_out_break_adj
 
+    def _cap_cost_leaf(self, brk, out_cz, out_bldg, out_eu, fuel_keys):
+        """Find the year-keyed capital cost breakout dict for an end use.
+
+        Args:
+            brk (dict): Capital cost breakout data for one case (e.g., 'efficient').
+            out_cz (string): Climate zone output breakout category.
+            out_bldg (string): Building type/vintage output breakout category.
+            out_eu (string): End use output breakout category.
+            fuel_keys (list): Candidate fuel breakout categories, in priority order (None
+                entries are ignored).
+
+        Returns:
+            The year-keyed dict (end-use node if not split by fuel, else the first candidate
+            fuel's node), or None if it cannot be resolved.
+        """
+        node = brk[out_cz][out_bldg][out_eu]
+        # End use not split by fuel; node is already year-keyed
+        if self.handyvars.aeo_years[0] in node or (not node and not any(fuel_keys)):
+            return node
+        for f in fuel_keys:
+            if f and f in node:
+                return node[f]
+        return None
+
+    def env_to_hvac_stk_convert(self, htcl_key_match, key_list):
+        """Set factors to convert commercial envelope stock to HVAC equipment stock units.
+
+        Notes:
+            Commercial envelope stock is in ft^2 floor area, while commercial HVAC equipment stock
+            is in units of heating or cooling service demand. The conversion (units of HVAC stock
+            per ft^2 floor) is derived from the baseline data as the total HVAC equipment stock
+            for the end use across all fuels and technologies in the region and building type,
+            divided by the building type's floor area (see 'set_com_hvac_stk_per_sqft'). Where
+            these data are unavailable or zero in a year, a typical heating or cooling capacity
+            demanded per ft^2 floor, converted to annual service demand using the capacity factor
+            for the building type and end use, is used instead.
+
+        Args:
+            htcl_key_match (string): Matching mseg keys used in pulling envelope data.
+            key_list (string): Mseg key list.
+
+        Returns:
+            Factors, by year, to multiply envelope stock (ft^2 floor) by to get HVAC stock units.
+        """
+        reg, bldg, eu = [key_list[1], key_list[2], key_list[4]]
+        # Derive factors from baseline data, where available
+        try:
+            derived = self.handyvars.com_hvac_stk_per_sqft[reg][bldg][eu]
+        except (KeyError, AttributeError):
+            derived = {}
+        typical = None
+        convert = {}
+        for yr in self.handyvars.aeo_years:
+            if derived.get(yr, 0) > 0:
+                convert[yr] = derived[yr]
+                continue
+            # Typical conversion, set once and only if required
+            if typical is None:
+                # Initial conversion from ft^2 floor to service capacity units
+                if "heating" in htcl_key_match:
+                    stk_cnv_1 = (
+                        self.pkg_env_cost_convert_data[
+                            "cost unit conversions"]["heating and cooling"][
+                            "supply"]["heating equipment"][
+                            "conversion factor"]["value"])
+                elif "cooling" in htcl_key_match:
+                    stk_cnv_1 = (
+                        self.pkg_env_cost_convert_data[
+                            "cost unit conversions"]["heating and cooling"][
+                            "supply"]["cooling equipment"][
+                            "conversion factor"]["value"])
+                else:
+                    raise ValueError(
+                        "Non-heating or cooling end use encountered when "
+                        "translating envelope measure cost data unit to "
+                        "match those of packaged HVAC equipment measures")
+                try:
+                    # Capacity factor (TBtu delivered service for hours of actual operation /
+                    # TBtu service running at full capacity for all hours of the year), keyed in
+                    # by building type and end use service
+                    cap_fact_mseg = self.handyvars.cap_facts["data"][bldg][eu]
+                except KeyError:
+                    raise KeyError(
+                        "Microsegment '" + str(htcl_key_match) + "' "
+                        "requires capacity factor data that are missing")
+                # Conversion: (1) divides by 1e9 to get from capacity units of kBtu to service
+                # demand units of TBtu (2) multiplies by 8760 to translate units from per hour
+                # full capacity to per year full capacity (3) multiplies by the capacity factor
+                # to get to final units of service delivered per year
+                typical = stk_cnv_1 * (1 / 1e9) * 8760 * cap_fact_mseg
+            convert[yr] = typical
+        return convert
+
     def add_env_costs_to_pkg(
-            self, msegs_meas, adopt_scheme, htcl_key_match, key_list, cm_key,
-            common_stk):
+            self, msegs_meas, adopt_scheme, htcl_key_match, key_list, cm_key):
         """Reflect incremental envelope stock costs in HVAC/envelope package data.
+
+        Notes:
+            For each component of an overlapping envelope measure (e.g., wall insulation and air
+            sealing), the full incremental envelope cost per unit of envelope stock (per home in
+            the residential sector, or per unit of service demand in the commercial sector after
+            converting from per ft^2 floor) is calculated, and these increments are summed across
+            components. The sum is added to the unit cost of each unit of HVAC equipment in the
+            package. In technical potential cases, which assume full HVAC + envelope package
+            adoption, aggregate stock costs are the unit cost multiplied by the HVAC equipment
+            stock. In other cases (e.g., max adoption potential), the aggregate envelope cost is
+            scaled by the percent of potential envelope adoption reached by each component (its
+            captured stock relative to its stock in the technical potential case), such that the
+            remaining HVAC units are HVAC-only. Baseline costs are unchanged, since the envelope
+            cost added is the increment over the baseline envelope cost.
 
         Args:
             msegs_meas (dict): Data for the contributing microsegment of an
@@ -12552,8 +12662,6 @@ class MeasurePackage(Measure):
             key_list (string): Mseg key list.
             cm_key (tuple): Microsegment key describing the contributing
                 microsegment currently being added (e.g. reg->bldg, etc.)
-            common_stk (dict or NoneType): Common, pre-adjusted measure-
-                captured stock data for the current contributing microsegment.
 
         Returns:
             Updated contributing microsegment info. for the equip. measure
@@ -12573,37 +12681,6 @@ class MeasurePackage(Measure):
             # currently looped through envelope measure
             olm_sc, olm_s = [
                 overlp_data_stock_cost[olm], overlp_data_stock[olm]]
-            # Initialize shorthands for total and competed stock cost/stock
-            # data by year for the currently looped through envelope measure
-            tot_stk_eff, tot_stk_cost_eff, tot_stk_base, tot_stk_cost_base, \
-                comp_stk_eff, comp_stk_cost_eff, comp_stk_base, \
-                comp_stk_cost_base, = ({
-                    yr: 0 for yr in self.handyvars.aeo_years}
-                    for n in range(8))
-            # Loop through all contributing microsegments for the overlapping
-            # envelope measure and add to initialized stock cost/stock data. Note
-            # that any overlaps in stock data across multiple envelope components within
-            # the same measure have been worked out/adjusted already in fill_mkts
-            for c_mseg in range(len(olm_sc)):
-                tot_stk_eff, tot_stk_cost_eff, tot_stk_base, \
-                    tot_stk_cost_base, comp_stk_eff, comp_stk_cost_eff, \
-                    comp_stk_base, comp_stk_cost_base = [{
-                        yr: (x[yr] + y[yr])
-                        for yr in self.handyvars.aeo_years}
-                        for x, y in zip([
-                            tot_stk_eff, tot_stk_cost_eff,
-                            tot_stk_base, tot_stk_cost_base,
-                            comp_stk_eff, comp_stk_cost_eff,
-                            comp_stk_base, comp_stk_cost_base], [
-                            olm_s[c_mseg]["total"]["measure"],
-                            olm_sc[c_mseg]["total"]["efficient"],
-                            olm_s[c_mseg]["total"]["all"],
-                            olm_sc[c_mseg]["total"]["baseline"],
-                            olm_s[c_mseg]["competed"]["measure"],
-                            olm_sc[c_mseg]["competed"]["efficient"],
-                            olm_s[c_mseg]["competed"]["all"],
-                            olm_sc[c_mseg]["competed"]["baseline"]])]
-
             # Determine whether current mseg pertains to residential or
             # commercial buildings
             if any([x in htcl_key_match for x in [
@@ -12612,135 +12689,88 @@ class MeasurePackage(Measure):
                 bldg_sect = "residential"
             else:
                 bldg_sect = "commercial"
-            # For commercial microsegments, envelope stock will be in units
-            # of ft^2 floor; pull factor to convert these costs to the
-            # units of kBtu/h heating or cooling service demand that the HVAC
-            # equipment measures will be using
+            # For commercial microsegments, envelope stock will be in units of ft^2 floor; set the
+            # factors (by year) to convert these costs to the units of HVAC service demand that
+            # the HVAC equipment measures use. For residential microsegments, envelope stock will
+            # already have been converted to # homes, which is considered 1:1 with the HVAC
+            # equipment measure units (assume one HVAC unit per home)
             if bldg_sect == "commercial":
-                # Initial conversion from ft^2 floor to service capacity units.
-                if "heating" in htcl_key_match:
-                    stk_cnv_1 = (
-                        self.pkg_env_cost_convert_data[
-                            "cost unit conversions"]["heating and cooling"][
-                            "supply"]["heating equipment"][
-                            "conversion factor"]["value"])
-
-                elif "cooling" in htcl_key_match:
-                    stk_cnv_1 = (
-                        self.pkg_env_cost_convert_data[
-                            "cost unit conversions"]["heating and cooling"][
-                            "supply"]["cooling equipment"][
-                            "conversion factor"]["value"])
-                else:
-                    raise ValueError(
-                        "Non-heating or cooling end use encountered when "
-                        "translating envelope measure cost data unit to "
-                        "match those of packaged HVAC equipment measures")
-                # Secondary conversion from hourly service capacity to annual
-                # service demand units
-                try:
-                    # Set appropriate capacity factor (TBtu delivered service
-                    # for hours of actual operation / TBtu service running at
-                    # full capacity for all hours of the year), keyed in
-                    # by building type and end use service
-                    cap_fact_mseg = self.handyvars.cap_facts["data"][key_list[2]][key_list[4]]
-                    # Conversion: (1) divides by 1e9 to get from capacity
-                    # units of kBtu to service demand units of TBtu (2)
-                    # multiplies by 8760 to translate units from per hour full
-                    # capacity to per year full capacity (3) multiplies
-                    # by capacity factor (service delivered per year /
-                    # service per year @ full capacity) to get to final units
-                    # of heating or cooling service delivered per year
-                    stk_cnv_2 = (1 / 1e9) * (8760) * cap_fact_mseg
-                    # Adjust conversion to account for capacity factor
-                    convert_env_to_hvac_stk_units = stk_cnv_1 * stk_cnv_2
-                except (KeyError):
-                    raise KeyError(
-                        "Microsegment '" + str(htcl_key_match) + "' "
-                        "requires capacity factor data that are missing")
-
-            # For residential microsegments, envelope stock will already
-            # have been converted to # homes, which is considered 1:1 with
-            # the HVAC equipment measure units (assume one HVAC unit per home)
+                convert_env_to_hvac_stk_units = self.env_to_hvac_stk_convert(
+                    htcl_key_match, key_list)
             else:
-                convert_env_to_hvac_stk_units = 1
+                convert_env_to_hvac_stk_units = {yr: 1 for yr in self.handyvars.aeo_years}
 
-            # Convert stock totals for envelope measures to same basis
-            # as stock of HVAC equip. measures, using conversion from above
-            tot_stk_eff, comp_stk_eff = [
-                {yr: s_e[yr] * convert_env_to_hvac_stk_units for
-                 yr in self.handyvars.aeo_years} for s_e in [
-                    tot_stk_eff, comp_stk_eff]]
-            # Pull equipment stock totals to use in normalizing costs; note
-            # that these values are pre-adjustment for overlaps across multiple
-            # equipment measures in the package (e.g., they are the total
-            # measure-captured stock for the current overlapping
-            # microsegment, to ensure this calculation is consistent across
-            # all overlapping equipment measures)
-            tot_stk_eff_hvac_unadj, comp_stk_eff_hvac_unadj = [{
-                yr: s_u[yr] for yr in self.handyvars.aeo_years} for s_u in [
-                    common_stk[adopt_scheme][cm_key]["total"],
-                    common_stk[adopt_scheme][cm_key]["competed"]]]
-            # Develop factors to map number of envelope measure stock
-            # units to number of HVAC measure stock units; note that when
-            # the captured stock for the envelope measure is greater than
-            # that of the HVAC measure, assume envelope stock (# units of
-            # equipment it applies to, for residential, or units demand served,
-            # for commercial) equals the HVAC equipment stock it is being
-            # merged with
-            tot_env_to_hvac_stk = {
-                yr: (tot_stk_eff[yr] / tot_stk_eff_hvac_unadj[yr]) if (
-                    tot_stk_eff[yr] < tot_stk_eff_hvac_unadj[yr]) else (
-                        1 if tot_stk_eff_hvac_unadj[yr] != 0 else 0)
-                for yr in self.handyvars.aeo_years}
-            comp_env_to_hvac_stk = {
-                yr: (comp_stk_eff[yr] / comp_stk_eff_hvac_unadj[yr]) if (
-                    comp_stk_eff[yr] < comp_stk_eff_hvac_unadj[yr]) else (
-                        1 if comp_stk_eff_hvac_unadj[yr] != 0 else 0)
-                for yr in self.handyvars.aeo_years}
+            # Calculate the incremental envelope cost (efficient less baseline, floored at zero) per
+            # unit of HVAC equipment stock, separately for each component (contributing mseg) of
+            # the envelope measure, and sum across components, as all components are installed in
+            # the same building (e.g., wall insulation and air sealing). Each unit of HVAC
+            # equipment in the package is assigned the full incremental envelope cost per unit of
+            # envelope stock (per home for residential; converted from per ft^2 floor to per unit
+            # of service demand for commercial, using the factors from above), such that costs are
+            # carried through as-is to the unit costs used in measure competition. For each
+            # component, both efficient and baseline costs are normalized by the same
+            # measure-captured component stock.
+            #
+            # Outside of technical potential cases (e.g., max adoption potential), the aggregate
+            # envelope cost is scaled by the percent of the potential envelope adoption that has
+            # been reached, such that only a fraction of HVAC units come with the envelope
+            # measure and the rest are HVAC-only. This penetration is the component's captured
+            # stock relative to its stock in the technical potential case, which assumes full
+            # adoption (cumulative for total stock costs and by year for competed stock costs).
+            # Because it compares like to like stock, it does not depend on how component stock
+            # (which is apportioned across key chains for envelope measures) compares to HVAC
+            # equipment stock.
+            def env_inc_unit(cost_eff, cost_base, stk):
+                """Incremental envelope cost per unit of HVAC equipment stock, by year."""
+                return {
+                    yr: max((cost_eff[yr] - cost_base[yr]) / (
+                        stk[yr] * convert_env_to_hvac_stk_units[yr]), 0)
+                    if (stk[yr] != 0 and convert_env_to_hvac_stk_units[yr] != 0) else 0
+                    for yr in self.handyvars.aeo_years}
 
-            # Set efficient and baseline envelope costs, normalized by the stock (converted above
-            # to same units as HVAC equipment), and calculate incremental difference between the
-            # two to add to the unit costs of the HVAC equipment measure
-            env_cost_eff_tot_unit = {
-                yr: ((tot_stk_cost_eff[yr] / tot_stk_eff[yr]) *
-                     tot_env_to_hvac_stk[yr]) if tot_stk_eff[yr] != 0
-                else 0 for yr in self.handyvars.aeo_years}
-            env_cost_base_tot_unit = {
-                yr: ((tot_stk_cost_base[yr] / tot_stk_base[yr]) *
-                     tot_env_to_hvac_stk[yr]) if tot_stk_eff[yr] != 0
-                else 0 for yr in self.handyvars.aeo_years}
-            # Incremental
-            env_cost_inc_tot_unit = {
-                yr: (env_cost_eff_tot_unit[yr] - env_cost_base_tot_unit[yr])
-                if (env_cost_eff_tot_unit[yr] - env_cost_base_tot_unit[yr]) >= 0 else 0
-                for yr in self.handyvars.aeo_years
-            }
-            env_cost_eff_comp_unit = {
-                yr: ((comp_stk_cost_eff[yr] / comp_stk_eff[yr]) *
-                     comp_env_to_hvac_stk[yr]) if comp_stk_eff[yr] != 0
-                else 0 for yr in self.handyvars.aeo_years}
-            env_cost_base_comp_unit = {
-                yr: ((comp_stk_cost_base[yr] / comp_stk_base[yr]) *
-                     comp_env_to_hvac_stk[yr]) if comp_stk_base[yr] != 0
-                else 0 for yr in self.handyvars.aeo_years}
-            # Incremental
-            env_cost_inc_comp_unit = {
-                yr: (env_cost_eff_comp_unit[yr] - env_cost_base_comp_unit[yr])
-                if (env_cost_eff_comp_unit[yr] - env_cost_base_comp_unit[yr]) >= 0 else 0
-                for yr in self.handyvars.aeo_years
-            }
+            def env_penetration(stk, stk_tp):
+                """Percent of potential (technical potential) envelope stock adopted, by year."""
+                if adopt_scheme == "Technical potential":
+                    return {yr: 1 for yr in self.handyvars.aeo_years}
+                return {
+                    yr: min(stk[yr] / stk_tp[yr], 1) if stk_tp[yr] != 0 else 0
+                    for yr in self.handyvars.aeo_years}
 
-            # Adjust total efficient stock cost to account for incr. envelope cost over base
+            # Envelope stock by component in the technical potential case
+            if adopt_scheme == "Technical potential":
+                olm_s_tp = olm_s
+            else:
+                olm_s_tp = self.htcl_overlaps["Technical potential"]["data"][
+                    htcl_key_match]["stock"][olm]
+            # Incremental cost per unit of HVAC equipment stock and incremental cost per unit
+            # scaled by penetration (the latter is what is assigned to aggregate costs)
+            env_cost_inc_tot_unit, env_cost_inc_comp_unit, env_cost_inc_tot_pen, \
+                env_cost_inc_comp_pen = ({
+                    yr: 0 for yr in self.handyvars.aeo_years} for n in range(4))
+            for c_mseg in range(len(olm_sc)):
+                for var, inc_unit_tot, inc_pen_tot in [
+                        ("total", env_cost_inc_tot_unit, env_cost_inc_tot_pen),
+                        ("competed", env_cost_inc_comp_unit, env_cost_inc_comp_pen)]:
+                    inc_c = env_inc_unit(
+                        olm_sc[c_mseg][var]["efficient"], olm_sc[c_mseg][var]["baseline"],
+                        olm_s[c_mseg][var]["measure"])
+                    pen_c = env_penetration(
+                        olm_s[c_mseg][var]["measure"], olm_s_tp[c_mseg][var]["measure"])
+                    for yr in self.handyvars.aeo_years:
+                        inc_unit_tot[yr] += inc_c[yr]
+                        inc_pen_tot[yr] += inc_c[yr] * pen_c[yr]
+
+            # Adjust total efficient stock cost to account for incr. envelope cost over base;
+            # the (penetration-scaled) incremental cost per unit is assigned to HVAC units
             msegs_meas["cost"]["stock"]["total"]["efficient"] = {
                 yr: msegs_meas["cost"]["stock"]["total"][
-                     "efficient"][yr] + env_cost_inc_tot_unit[yr] *
+                     "efficient"][yr] + env_cost_inc_tot_pen[yr] *
                 msegs_meas["stock"]["total"]["measure"][yr] for
                 yr in self.handyvars.aeo_years}
             # Adjust competed efficient stock cost to account for incr. envelope cost over base
             msegs_meas["cost"]["stock"]["competed"]["efficient"] = {
                 yr: msegs_meas["cost"]["stock"]["competed"][
-                    "efficient"][yr] + env_cost_inc_comp_unit[yr] *
+                    "efficient"][yr] + env_cost_inc_comp_pen[yr] *
                 msegs_meas["stock"]["competed"]["measure"][yr] for
                 yr in self.handyvars.aeo_years}
 
@@ -14648,6 +14678,9 @@ def main(opts: argparse.NameSpace):  # noqa: F821
                 msegs = json.loads(zip_ref.read().decode('utf-8'))
         else:
             msegs = JsonIO.load_json(handyfiles.msegs_in)
+        # Derive factors to convert commercial envelope stock (ft^2 floor) to HVAC stock units
+        # from the baseline data; shared with all measures and packages via handyvars
+        handyvars.set_com_hvac_stk_per_sqft(msegs)
         # Import baseline cost, performance, and lifetime data
         bjszip = handyfiles.msegs_cpl_in
         with gzip.GzipFile(bjszip, 'r') as zip_ref:

@@ -5,7 +5,8 @@
 import pytest
 import os
 import copy
-from scout.ecm_prep import Measure
+import types
+from scout.ecm_prep import Measure, MeasurePackage
 from scout.ecm_prep_vars import UsefulVars, UsefulInputFiles
 from tests.ecm_prep_test.common import NullOpts
 
@@ -537,3 +538,116 @@ def test_integrated_linked_costs(test_settings):
     assert linked_values[key_existing]["stock"]["2010"] == pytest.approx(126000.0, rel=1e-5)
     assert linked_values[key_existing]["energy"]["2009"] == pytest.approx(4253.731343, rel=1e-5)
     assert linked_values[key_existing]["energy"]["2010"] == pytest.approx(4029.850746, rel=1e-5)
+
+
+class TestPackageLinkedCosts:
+    """Test that packages carry over linked costs recorded for their equipment measures.
+
+    Notes:
+        Individual equipment measures record linked costs (e.g., for cooling equipment linked to an
+        anchor heating segment) and then zero the stock of the linked segments. Because of this,
+        linked costs for a package cannot be re-derived from the individual measure data used to
+        build it, and must instead be carried over from those recorded for the measures.
+    """
+
+    years = ["2009", "2010"]
+    adopt = "Technical potential"
+    anchor_a = "('primary', 'CA', 'single family home', 'natural gas', 'heating', 'supply', 'x')"
+    anchor_b = "('primary', 'NY', 'single family home', 'natural gas', 'heating', 'supply', 'x')"
+
+    def yrs(self, v09, v10=None):
+        """Make a dict of values for the sample years."""
+        return {"2009": v09, "2010": v09 if v10 is None else v10}
+
+    def meas(self, anchor_stock, linked):
+        """Set up a sample equipment measure with anchor segment stock and recorded linked costs.
+
+        Args:
+            anchor_stock (dict): Competed measure stock by anchor mseg key; each a year dict.
+            linked (dict): Recorded linked stock/energy costs by anchor mseg key.
+        """
+        return types.SimpleNamespace(markets={self.adopt: {"mseg_adjust": {
+            "contributing mseg keys and values": {
+                k: {"stock": {"competed": {"measure": v}}} for k, v in anchor_stock.items()},
+            "linked mseg values": copy.deepcopy(linked)}}})
+
+    def pkg(self, meas_list, anchor_stock):
+        """Set up a sample package with equipment measures and anchor segment stock.
+
+        Args:
+            meas_list (list): Equipment measures in the package.
+            anchor_stock (dict): Package competed measure stock by anchor mseg key.
+        """
+        pkg = object.__new__(MeasurePackage)
+        pkg.handyvars = types.SimpleNamespace(aeo_years=self.years)
+        pkg.contributing_ECMs_eqp = meas_list
+        pkg.markets = {self.adopt: {"mseg_adjust": {
+            "contributing mseg keys and values": {
+                k: {"stock": {"competed": {"measure": v}}} for k, v in anchor_stock.items()},
+            "linked mseg values": {}}}}
+        return pkg
+
+    def linked(self, pkg):
+        """Pull the finalized package linked costs."""
+        return pkg.markets[self.adopt]["mseg_adjust"]["linked mseg values"]
+
+    def test_single_measure_same_anchor_stock(self):
+        """Linked costs of the lone equipment measure are carried over unchanged."""
+        lnk = {self.anchor_a: {"stock": self.yrs(6000.0, 6300.0), "energy": self.yrs(400.0)}}
+        m = self.meas({self.anchor_a: self.yrs(10.0)}, lnk)
+        pkg = self.pkg([m], {self.anchor_a: self.yrs(10.0)})
+        pkg.carry_over_lnkd_costs(self.adopt)
+        assert self.linked(pkg) == lnk
+        # Linked costs must be nonzero (these were erroneously zero when recomputed for packages)
+        assert self.linked(pkg)[self.anchor_a]["stock"]["2009"] == 6000.0
+
+    def test_scaled_to_package_anchor_stock(self):
+        """Per unit linked costs are scaled to the package's anchor stock."""
+        lnk = {self.anchor_a: {"stock": self.yrs(6000.0), "energy": self.yrs(400.0)}}
+        m = self.meas({self.anchor_a: self.yrs(10.0, 20.0)}, lnk)
+        # Package anchor stock is half that of the measure in 2009 and double in 2010
+        pkg = self.pkg([m], {self.anchor_a: self.yrs(5.0, 40.0)})
+        pkg.carry_over_lnkd_costs(self.adopt)
+        out = self.linked(pkg)[self.anchor_a]
+        assert out["stock"] == {"2009": 3000.0, "2010": 12000.0}
+        assert out["energy"] == {"2009": 200.0, "2010": 800.0}
+
+    def test_costs_added_across_measures_sharing_anchor(self):
+        """Linked costs of multiple equipment measures with the same anchor segment are added."""
+        lnk1 = {self.anchor_a: {"stock": self.yrs(6000.0), "energy": self.yrs(400.0)}}
+        lnk2 = {self.anchor_a: {"stock": self.yrs(1000.0), "energy": self.yrs(50.0)},
+                self.anchor_b: {"stock": self.yrs(900.0), "energy": self.yrs(30.0)}}
+        m1 = self.meas({self.anchor_a: self.yrs(10.0)}, lnk1)
+        m2 = self.meas({self.anchor_a: self.yrs(10.0), self.anchor_b: self.yrs(3.0)}, lnk2)
+        pkg = self.pkg([m1, m2], {self.anchor_a: self.yrs(10.0), self.anchor_b: self.yrs(3.0)})
+        pkg.carry_over_lnkd_costs(self.adopt)
+        out = self.linked(pkg)
+        assert out[self.anchor_a]["stock"] == self.yrs(7000.0)
+        assert out[self.anchor_a]["energy"] == self.yrs(450.0)
+        assert out[self.anchor_b]["stock"] == self.yrs(900.0)
+        assert out[self.anchor_b]["energy"] == self.yrs(30.0)
+
+    def test_skip_and_zero_cases(self):
+        """Anchors absent from the package are skipped and zero measure stock yields zero costs."""
+        lnk = {self.anchor_a: {"stock": self.yrs(6000.0), "energy": self.yrs(400.0)},
+               self.anchor_b: {"stock": self.yrs(900.0), "energy": self.yrs(30.0)}}
+        m = self.meas({self.anchor_a: self.yrs(0.0, 10.0), self.anchor_b: self.yrs(3.0)}, lnk)
+        # Anchor b is not an anchor segment of the package
+        pkg = self.pkg([m], {self.anchor_a: self.yrs(10.0)})
+        pkg.carry_over_lnkd_costs(self.adopt)
+        out = self.linked(pkg)
+        assert list(out.keys()) == [self.anchor_a]
+        assert out[self.anchor_a]["stock"] == {"2009": 0, "2010": 6000.0}
+        assert out[self.anchor_a]["energy"] == {"2009": 0, "2010": 400.0}
+
+    def test_measure_data_unchanged(self):
+        """Carrying over linked costs does not alter the individual measures' recorded data."""
+        lnk = {self.anchor_a: {"stock": self.yrs(6000.0), "energy": self.yrs(400.0)}}
+        m = self.meas({self.anchor_a: self.yrs(10.0)}, lnk)
+        pkg = self.pkg([m], {self.anchor_a: self.yrs(5.0)})
+        pkg.carry_over_lnkd_costs(self.adopt)
+        assert m.markets[self.adopt]["mseg_adjust"]["linked mseg values"] == lnk
+        # Mutating package data must not alias measure data
+        self.linked(pkg)[self.anchor_a]["stock"]["2009"] = -1
+        assert m.markets[self.adopt]["mseg_adjust"]["linked mseg values"] == lnk
+

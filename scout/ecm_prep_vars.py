@@ -1840,6 +1840,11 @@ class UsefulVars(object):
         # so that the per-measure shallow copies of this object share the same cache instead of
         # each rebuilding the index
         self._incentives_index_cache = {}
+        # Mutable holder for factors that convert commercial envelope stock (ft^2 floor) to HVAC
+        # equipment stock units, by region, building type, and end use; populated once the
+        # baseline microsegment data are imported (see set_com_hvac_stk_per_sqft) and shared by
+        # the per-measure shallow copies of this object
+        self.com_hvac_stk_per_sqft = {}
         self.save_shp_warn = []
         # When states are used and consideration for panel share data not suppressed, import shares
         if opts.alt_regions == "State" and opts.elec_upgrade_costs not in ["all", "ignore"]:
@@ -1913,6 +1918,46 @@ class UsefulVars(object):
             cache["source"] = self.incentives
             cache["index"] = index
         return cache["index"]
+
+    def set_com_hvac_stk_per_sqft(self, msegs):
+        """Derive factors to convert commercial envelope stock to HVAC equipment stock units.
+
+        Notes:
+            Commercial envelope measures use ft^2 floor area as stock, and HVAC equipment measures
+            use units of heating or cooling service demand. For each region, commercial building
+            type, and end use (heating or cooling), the factor is the total HVAC equipment stock
+            across all fuels and technologies divided by the building type's floor area. Results
+            are stored in place in 'com_hvac_stk_per_sqft' (shared across copies of this object).
+
+        Args:
+            msegs (dict): Baseline microsegment stock and energy data.
+        """
+        res_bldgs = ["single family home", "multi family home", "mobile home"]
+        factors = self.com_hvac_stk_per_sqft
+        factors.clear()
+        for reg, reg_data in msegs.items():
+            for bldg, bldg_data in reg_data.items():
+                # Commercial buildings with floor area data only
+                if bldg in res_bldgs or not isinstance(bldg_data, dict) or \
+                        "total square footage" not in bldg_data.keys():
+                    continue
+                # Floor area, in ft^2 (baseline data are in millions of ft^2)
+                sqft = bldg_data["total square footage"]
+                for eu in ["heating", "cooling"]:
+                    # Total HVAC equipment stock across all fuels and technologies
+                    stk = {yr: 0 for yr in self.aeo_years}
+                    for fuel_data in bldg_data.values():
+                        if not isinstance(fuel_data, dict) or eu not in fuel_data.keys():
+                            continue
+                        for tech_data in fuel_data[eu].get("supply", {}).values():
+                            tech_stk = tech_data.get("stock") if isinstance(
+                                tech_data, dict) else None
+                            if isinstance(tech_stk, dict):
+                                for yr in self.aeo_years:
+                                    stk[yr] += tech_stk.get(yr, 0)
+                    factors.setdefault(reg, {}).setdefault(bldg, {})[eu] = {
+                        yr: stk[yr] / (sqft[yr] * 1000000)
+                        if sqft.get(yr, 0) != 0 else 0 for yr in self.aeo_years}
 
     def import_state_data(self, handyfiles, state_vars, valid_regions, opts):
         """Import and further prepare sub-federal adoption driver data.
