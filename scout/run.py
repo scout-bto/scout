@@ -4947,9 +4947,11 @@ class Engine(object):
             for var in self.handyvars.adj_vars:
                 if var in ["stock", "capital cost"]:
                     # Develop a factor that adjusts measure-captured stock or stock cost
-                    # values to account for missed competed stock in years before measure entered
+                    # values to account for missed competed stock in years before measure entered;
+                    # use 'adj_stk_trk' so linked non-anchor segments (whose own stock is zeroed
+                    # onto the anchor segment) still scale stock costs by anchor stock turnover
                     try:
-                        b_e_ratio = cum_compete_stk / adj["stock"]["total"]["measure"][yr]
+                        b_e_ratio = cum_compete_stk / adj_stk_trk["total"]["measure"][yr]
                     except (ZeroDivisionError, FloatingPointError):
                         b_e_ratio = 1
                     # Adjust measure-captured stock to account for missed competed stock before
@@ -4966,7 +4968,12 @@ class Engine(object):
                 # savings for the metric divided by cumulatively competed-captured baseline; handle
                 # zero denominator
                 else:
-                    if tot_c[var] != 0:
+                    if isinstance(tot_c[var], numpy.ndarray):
+                        # Handle array data element-wise (zero denominators yield no adjustment)
+                        _nz = tot_c[var] != 0
+                        rp_adj[var] = numpy.where(
+                            _nz, 1 - (save_c[var] / numpy.where(_nz, tot_c[var], 1)), 1)
+                    elif tot_c[var] != 0:
                         rp_adj[var] = 1 - (save_c[var] / tot_c[var])
                     else:
                         rp_adj[var] = 1
@@ -4976,21 +4983,30 @@ class Engine(object):
                     # translates efficient to baseline values, before the
                     # relative performance factor is applied
 
-                    # Handle energy cost data structure separately
+                    # Pull baseline and efficient totals; handle energy cost structure separately
                     if var == "energy cost":
-                        try:
-                            b_e_ratio = \
-                                adj["cost"]["energy"]["total"]["baseline"][yr] / \
-                                adj["cost"]["energy"]["total"]["efficient"][yr]
-                        except (ZeroDivisionError, FloatingPointError):
-                            b_e_ratio = 1
-                    # Energy/carbon data
+                        _base_val = adj["cost"]["energy"]["total"]["baseline"][yr]
+                        _eff_val = adj["cost"]["energy"]["total"]["efficient"][yr]
                     else:
-                        try:
-                            b_e_ratio = adj[var]["total"]["baseline"][yr] / \
-                                adj[var]["total"]["efficient"][yr]
-                        except (ZeroDivisionError, FloatingPointError):
-                            b_e_ratio = 1
+                        _base_val = adj[var]["total"]["baseline"][yr]
+                        _eff_val = adj[var]["total"]["efficient"][yr]
+
+                    # Check whether baseline is zero while efficient is non-zero (e.g., added
+                    # cooling in homes without existing baseline cooling). In such cases, pre-
+                    # competition efficient totals already reflect only post-entry measure-
+                    # captured units (with no unswitched pre-entry baseline stock), so adjust
+                    # using the linked measure-captured stock ratio rather than base/eff (= 0)
+                    _base_zero = (all(_base_val == 0) if isinstance(_base_val, numpy.ndarray)
+                                  else _base_val == 0)
+                    _eff_nonzero = (any(_eff_val != 0) if isinstance(_eff_val, numpy.ndarray)
+                                    else _eff_val != 0)
+                    try:
+                        if _base_zero and _eff_nonzero:
+                            b_e_ratio = cum_compete_stk / adj_stk_trk["total"]["measure"][yr]
+                        else:
+                            b_e_ratio = _base_val / _eff_val
+                    except (ZeroDivisionError, FloatingPointError):
+                        b_e_ratio = 1
 
                     # Ensure that calculated ratio is a finite number
                     if (isinstance(b_e_ratio, numpy.ndarray) and not all(
@@ -5002,6 +5018,60 @@ class Engine(object):
                     # Further scale efficient market share adjustment fraction
                     # on the basis of the factors calculated above
                     adj_t_e[var] = adj_t_b[var] * b_e_ratio * rp_adj[var]
+
+        # For measures with delayed market entry, the efficient-case adjustment above rescales
+        # the efficient energy/carbon/cost totals to the performance of the measure-captured
+        # stock only (no un-captured stock is left in the adjusted totals). Terms that were built
+        # before this rescaling while still including un-captured stock (the efficient-captured
+        # energy total and, for fuel switching, the fuel splits) must be rescaled consistently
+        adj_t_cap = None
+        if delay_entry_adj:
+            # Efficient-captured energy after the adjustment equals total efficient energy, so
+            # scale pre-competition efficient-captured energy accordingly
+            _tot_e = adj["energy"]["total"]["efficient"][yr]
+            _capt_e = adj["energy"]["total"]["efficient-captured"][yr] if isinstance(
+                adj["energy"]["total"].get("efficient-captured"), dict) else 0
+            if isinstance(_capt_e, numpy.ndarray):
+                _nz_capt = _capt_e != 0
+                if numpy.any(_nz_capt):
+                    adj_t_cap = dict(adj_t_e)
+                    adj_t_cap["energy"] = numpy.where(
+                        _nz_capt,
+                        adj_t_e["energy"] * _tot_e / numpy.where(_nz_capt, _capt_e, 1),
+                        adj_t_e["energy"])
+            elif _capt_e != 0:
+                adj_t_cap = dict(adj_t_e)
+                adj_t_cap["energy"] = adj_t_e["energy"] * _tot_e / _capt_e
+
+            # Fuel switching measures reporting fuel splits: replace the pre-competition split of
+            # efficient results that remains with the baseline fuel (which includes un-captured
+            # stock) with the split that applies to captured stock (e.g., dual fuel backup only)
+            if adj_out_break["switched fuel"]["energy"]["efficient"] is not None:
+                fs_eff_splt_de = measure.eff_fs_splt[adopt_scheme][mseg_key]
+                for var in ["energy", "energy cost", "carbon"]:
+                    rem_base, rem_switch, tot_eff = (fs_eff_splt_de[var][i][yr] for i in range(3))
+                    # Efficient total less un-captured baseline-fuel total = captured total
+                    capt_eff = tot_eff - rem_base
+                    if isinstance(capt_eff, numpy.ndarray):
+                        _nz_ce = capt_eff != 0
+                        s_capt = numpy.where(
+                            _nz_ce, rem_switch / numpy.where(_nz_ce, capt_eff, 1), 0)
+                    else:
+                        s_capt = rem_switch / capt_eff if capt_eff != 0 else 0
+                    s_pre = adj_out_break["fuel splits"]["efficient"][var][yr]
+                    a_e = adj_t_e[var]
+                    # After competition, baseline-fuel efficient results must equal
+                    # s_capt * a_e * (pre-competition efficient total), whereas the scaling
+                    # formulas below remove (1 - a_e) * split * total from the pre-competition
+                    # baseline-fuel results (s_pre * total); solve for the equivalent split
+                    if isinstance(a_e, numpy.ndarray):
+                        _den = 1 - a_e
+                        _safe = numpy.where(_den != 0, _den, 1)
+                        adj_out_break["fuel splits"]["efficient"][var][yr] = numpy.where(
+                            _den != 0, (s_pre - s_capt * a_e) / _safe, s_pre)
+                    elif a_e != 1:
+                        adj_out_break["fuel splits"]["efficient"][var][yr] = (
+                            (s_pre - s_capt * a_e) / (1 - a_e))
 
         # For a primary microsegment with secondary effects, record market
         # share information that will subsequently be used to adjust associated
@@ -5070,6 +5140,8 @@ class Engine(object):
                 # Adjustment fraction unique to baseline/efficient results
                 if var_sub == "baseline":
                     adj_t = adj_t_b
+                elif var_sub == "efficient-captured" and adj_t_cap is not None:
+                    adj_t = adj_t_cap
                 else:
                     adj_t = adj_t_e
 
@@ -5204,7 +5276,7 @@ class Engine(object):
                                 fs_splt = adj_out_break["fuel splits"]
                             elif var_sub == "efficient-captured":
                                 # Efficient-captured comp. adj. fraction
-                                adj_t = adj_t_e["energy"]
+                                adj_t = (adj_t_cap if adj_t_cap is not None else adj_t_e)["energy"]
                                 # fuel splits
                                 fs_splt = adj_out_break["captured fuel splits"]
                             adj_out_break["switched fuel"][var][var_sub][yr] = adj_out_break[
@@ -5361,10 +5433,11 @@ class Engine(object):
         adj["carbon"]["total"]["efficient"][yr] = adj_list_eff[4][yr] * _c_adj_e
         # Adjust efficient-captured energy if these data are present
         try:
+            _capt_adj_e = _e_adj_e if adj_t_cap is None else adj_t_cap["energy"]
             mast["energy"]["total"]["efficient-captured"][yr] = \
-                mast_list_eff[10][yr] - (adj_list_eff[10][yr] * (1 - _e_adj_e))
+                mast_list_eff[10][yr] - (adj_list_eff[10][yr] * (1 - _capt_adj_e))
             adj["energy"]["total"]["efficient-captured"][yr] = \
-                adj_list_eff[10][yr] * _e_adj_e
+                adj_list_eff[10][yr] * _capt_adj_e
         except (KeyError, IndexError):
             pass
         if measure.fug_e:

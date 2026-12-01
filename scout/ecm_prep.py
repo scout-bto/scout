@@ -9423,33 +9423,42 @@ class Measure(object):
                 # the base fuel, by definition no measure stock or stock costs will remain w/ base
                 # fuel under a fuel switching case
                 fs_stk_eff_remain[yr], fs_stk_cost_eff_remain[yr] = (0 for n in range(2))
-                # For fuel switching measures with exogenous HP conversion
-                # rates specified, the only baseline energy/carbon/cost
-                # that can remain with the baseline fuel is that from duel
-                # fuel backup operation for the converted efficient
-                # equipment, b/c of the way the markets are specified
-                # (the baseline for such measures is constrained to only
-                # the stock/energy/carbon/cost that switches to the new
-                # tech in each year)
-                if not hp_rate:
-                    fs_energy_eff_remain_base[yr] = \
-                        energy_tot_comp_base + energy_tot_uncomp_base
-                    fs_carb_eff_remain_base[yr] = \
-                        carb_tot_comp_base + carb_tot_uncomp_base
-                    fs_energy_cost_eff_remain_base[yr] = \
-                        energy_cost_tot_comp_base + \
-                        energy_cost_tot_uncomp_base
-                fs_energy_eff_remain_switch[yr] = \
-                    (energy_tot_comp_meas_mkt +
-                     energy_tot_uncomp_meas_mkt) * \
-                    tsv_energy_base * remain_fuel_frac
-                fs_carb_eff_remain_switch[yr] = \
-                    (carb_tot_comp_meas_mkt + carb_tot_uncomp_meas_mkt) * \
-                    tsv_carb_base * remain_fuel_frac
-                fs_energy_cost_eff_remain_switch[yr] = \
-                    (energy_cost_tot_comp_meas_mkt +
-                     energy_cost_tot_uncomp_meas_mkt) * tsv_ecost_base * \
-                    cost_energy_base[yr] * remain_fuel_frac
+                if new_cool_units:
+                    # Homes without existing cooling have no unswitched baseline cooling or
+                    # dual-fuel backup remaining on the baseline fuel; all added HP cooling is
+                    # on the switched-to fuel
+                    fs_energy_eff_remain_base[yr], fs_carb_eff_remain_base[yr], \
+                        fs_energy_cost_eff_remain_base[yr], \
+                        fs_energy_eff_remain_switch[yr], fs_carb_eff_remain_switch[yr], \
+                        fs_energy_cost_eff_remain_switch[yr] = (0 for n in range(6))
+                else:
+                    # For fuel switching measures with exogenous HP conversion
+                    # rates specified, the only baseline energy/carbon/cost
+                    # that can remain with the baseline fuel is that from duel
+                    # fuel backup operation for the converted efficient
+                    # equipment, b/c of the way the markets are specified
+                    # (the baseline for such measures is constrained to only
+                    # the stock/energy/carbon/cost that switches to the new
+                    # tech in each year)
+                    if not hp_rate:
+                        fs_energy_eff_remain_base[yr] = \
+                            energy_tot_comp_base + energy_tot_uncomp_base
+                        fs_carb_eff_remain_base[yr] = \
+                            carb_tot_comp_base + carb_tot_uncomp_base
+                        fs_energy_cost_eff_remain_base[yr] = \
+                            energy_cost_tot_comp_base + \
+                            energy_cost_tot_uncomp_base
+                    fs_energy_eff_remain_switch[yr] = \
+                        (energy_tot_comp_meas_mkt +
+                         energy_tot_uncomp_meas_mkt) * \
+                        tsv_energy_base * remain_fuel_frac
+                    fs_carb_eff_remain_switch[yr] = \
+                        (carb_tot_comp_meas_mkt + carb_tot_uncomp_meas_mkt) * \
+                        tsv_carb_base * remain_fuel_frac
+                    fs_energy_cost_eff_remain_switch[yr] = \
+                        (energy_cost_tot_comp_meas_mkt +
+                         energy_cost_tot_uncomp_meas_mkt) * tsv_ecost_base * \
+                        cost_energy_base[yr] * remain_fuel_frac
 
         # Return partitioned stock, energy, and cost mseg information
         return [stock_total, energy_total, carb_total, fmeth_total,

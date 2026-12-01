@@ -29621,6 +29621,363 @@ class StateImportTest(unittest.TestCase, CommonMethods):
                 self.assertEqual(output, expected)
 
 
+class DelayedEntryFuelSplitTest(unittest.TestCase):
+    """Test fuel splits/efficient-captured energy for fuel switching w/ delayed market entry.
+
+    Notes:
+        For a measure that enters the market after the minimum entry year across its competitors,
+        'compete_adj' rescales the measure's efficient energy/carbon/cost totals to those of the
+        measure-captured stock only (no stock that has yet to turn over remains in the adjusted
+        totals). Fuel switching measures must therefore report all of that adjusted efficient
+        energy/carbon/cost with the switched-to fuel, except for any dual-fuel backup that remains
+        with the baseline fuel; the pre-competition split of efficient results between fuels, which
+        includes stock that has not yet switched, must not be carried through. Likewise, the
+        adjusted efficient-captured energy must equal the adjusted total efficient energy.
+
+    Attributes:
+        years (list): Years in the sample modeling time horizon.
+        adopt_scheme (string): Sample adoption scenario.
+        mseg_key (string): Sample microsegment key.
+        base_total (float): Baseline energy of the full sample market segment (all on gas).
+        capt_frac (float): Fraction of the market segment stock the measure has captured to date.
+        comp_frac (float): Fraction of the market segment stock that is competed in each year.
+        hp_perf (float): Relative energy use of the measure vs. the baseline technology.
+        carb_mult (float): Carbon per unit of energy (same for baseline/efficient, all fuels).
+        cost_mult (float): Energy cost per unit of energy (same for baseline/efficient, all fuels).
+        mkt_share (float): Long run market share of the measure.
+    """
+
+    years = ["2026", "2027", "2028"]
+    adopt_scheme = "Max adoption potential"
+    mseg_key = "sample mseg"
+    base_total = 100.0
+    capt_frac = 0.25
+    comp_frac = 0.1
+    hp_perf = 0.2
+    carb_mult = 0.5
+    cost_mult = 3.0
+    mkt_share = 0.6
+
+    def yr_dict(self, val):
+        """Make a dict of a (possibly array) value for each year."""
+        return {yr: copy.deepcopy(val) for yr in self.years}
+
+    def build(self, entry_year, backup_frac, share=None, hp_perf=None, capt_frac=None,
+              linked_zero_stock=False):
+        """Set up a sample fuel switching measure/microsegment and run its competition.
+
+        Args:
+            entry_year (int): Market entry year of the measure (the minimum entry year across the
+                competing measures is 2026).
+            backup_frac (float): Fraction of captured baseline fuel use retained as dual-fuel
+                backup (zero for full fuel switching).
+            share (float, numpy.ndarray): Long run market share of the measure; defaults to the
+                class attribute value.
+            hp_perf (float, numpy.ndarray): Relative energy use of the measure vs. baseline;
+                defaults to the class attribute value.
+            capt_frac (float, numpy.ndarray): Fraction of segment stock captured to date;
+                defaults to the class attribute value.
+            linked_zero_stock (bool): If True, zero out segment stock and efficient stock cost on
+                'adj'/'mast' (as on a linked cooling segment whose stock and HP cost sit on the
+                heating anchor, while baseline AC replacement stock cost remains non-zero).
+
+        Returns:
+            Dict of the post-competition measure data and the pre-competition values used to
+            set it up.
+        """
+        import types
+
+        mkt_share = self.mkt_share if share is None else share
+        B = self.base_total
+        c = self.capt_frac if capt_frac is None else capt_frac
+        hp = self.hp_perf if hp_perf is None else hp_perf
+        # Pre-competition energy (all values for the current mseg; the baseline fuel is gas and
+        # the switched to fuel is electricity). Efficient total energy covers the captured stock
+        # (backup gas plus HP electricity) and the stock that has not yet switched (gas).
+        capt_base = B * c
+        rem_base = B - capt_base
+        rem_switch = capt_base * backup_frac
+        elec_eff = capt_base * hp * (1 - backup_frac)
+        eff_capt = rem_switch + elec_eff
+        eff_tot = rem_base + eff_capt
+        # Competed stock is entirely captured by the measure
+        comp_base = B * self.comp_frac
+        comp_eff = comp_base * (backup_frac + hp * (1 - backup_frac))
+        # Scale factors by output variable
+        mults = {"energy": 1.0, "carbon": self.carb_mult, "energy cost": self.cost_mult}
+
+        def ydct(val):
+            return self.yr_dict(val)
+
+        # Pre-competition fuel split data for the measure ([remain base, remain switch, total
+        # efficient, captured efficient (energy only)])
+        eff_fs_splt = {
+            var: [ydct(rem_base * m), ydct(rem_switch * m), ydct(eff_tot * m)]
+            for var, m in mults.items()}
+        eff_fs_splt["energy"].extend([ydct(eff_capt), False])
+        # Fuel splits used in the competition adjustment
+        fs_split_eff = {var: ydct((rem_base + rem_switch) / eff_tot) for var in mults.keys()}
+        fs_split_eff["stock"] = ydct(0)
+        fs_split_base = {var: ydct(1) for var in list(mults.keys()) + ["stock"]}
+        if isinstance(eff_capt, numpy.ndarray):
+            _nz_ec = eff_capt != 0
+            s_capt_val = numpy.where(_nz_ec, rem_switch / numpy.where(_nz_ec, eff_capt, 1), 0)
+            capt_split_val = numpy.where(_nz_ec, s_capt_val, 1)
+        else:
+            s_capt_val = rem_switch / eff_capt if eff_capt != 0 else 0
+            capt_split_val = s_capt_val if eff_capt != 0 else 1
+        capt_split = ydct(capt_split_val)
+
+        # Contributing microsegment and overall data
+        def mkt_set(base_tot, eff_tot_, base_comp, eff_comp_):
+            return {"total": {"baseline": ydct(base_tot), "efficient": ydct(eff_tot_)},
+                    "competed": {"baseline": ydct(base_comp), "efficient": ydct(eff_comp_)}}
+
+        def mkts():
+            stk_tot_all = 0.0 if linked_zero_stock else 1000.0
+            stk_tot_meas = 0.0 if linked_zero_stock else 250.0
+            stk_cmp = 0.0 if linked_zero_stock else 100.0
+            eff_scost_tot = 0.0 if linked_zero_stock else 1200.0
+            eff_scost_cmp = 0.0 if linked_zero_stock else 120.0
+            out = {
+                "stock": {
+                    "total": {"all": ydct(stk_tot_all), "measure": ydct(stk_tot_meas)},
+                    "competed": {"all": ydct(stk_cmp), "measure": ydct(stk_cmp)}},
+                "energy": mkt_set(B, eff_tot, comp_base, comp_eff),
+                "carbon": mkt_set(
+                    B * self.carb_mult, eff_tot * self.carb_mult, comp_base * self.carb_mult,
+                    comp_eff * self.carb_mult),
+                "cost": {
+                    "stock": mkt_set(1000.0, eff_scost_tot, 100.0, eff_scost_cmp),
+                    "energy": mkt_set(
+                        B * self.cost_mult, eff_tot * self.cost_mult, comp_base * self.cost_mult,
+                        comp_eff * self.cost_mult),
+                    "carbon": mkt_set(
+                        B * self.carb_mult, eff_tot * self.carb_mult, comp_base * self.carb_mult,
+                        comp_eff * self.carb_mult)}}
+            out["energy"]["total"]["efficient-captured"] = ydct(eff_capt)
+            return out
+
+        adj, mast = mkts(), mkts()
+
+        def lists(m_dict):
+            base = [m_dict["cost"]["stock"]["total"]["baseline"],
+                    m_dict["cost"]["energy"]["total"]["baseline"],
+                    m_dict["cost"]["carbon"]["total"]["baseline"],
+                    m_dict["energy"]["total"]["baseline"], m_dict["carbon"]["total"]["baseline"],
+                    m_dict["cost"]["stock"]["competed"]["baseline"],
+                    m_dict["cost"]["energy"]["competed"]["baseline"],
+                    m_dict["cost"]["carbon"]["competed"]["baseline"],
+                    m_dict["energy"]["competed"]["baseline"],
+                    m_dict["carbon"]["competed"]["baseline"]]
+            eff = [m_dict["cost"]["stock"]["total"]["efficient"],
+                   m_dict["cost"]["energy"]["total"]["efficient"],
+                   m_dict["cost"]["carbon"]["total"]["efficient"],
+                   m_dict["energy"]["total"]["efficient"], m_dict["carbon"]["total"]["efficient"],
+                   m_dict["cost"]["stock"]["competed"]["efficient"],
+                   m_dict["cost"]["energy"]["competed"]["efficient"],
+                   m_dict["cost"]["carbon"]["competed"]["efficient"],
+                   m_dict["energy"]["competed"]["efficient"],
+                   m_dict["carbon"]["competed"]["efficient"],
+                   m_dict["energy"]["total"]["efficient-captured"]]
+            return base, eff
+
+        mast_list_base, mast_list_eff = lists(mast)
+        adj_list_base, adj_list_eff = lists(adj)
+
+        # Pre-competition output breakouts by fuel
+        def brk(base_fuel_base, base_fuel_eff, switch_eff, mult, capt_base_fuel, capt_switch):
+            out = {
+                "base fuel": {
+                    "baseline": ydct(base_fuel_base * mult),
+                    "efficient": ydct(base_fuel_eff * mult),
+                    "savings": ydct((base_fuel_base - base_fuel_eff) * mult)},
+                "switched fuel": {
+                    "baseline": ydct(0), "efficient": ydct(switch_eff * mult),
+                    "savings": ydct(-switch_eff * mult)}}
+            if capt_base_fuel is not None:
+                out["base fuel"]["efficient-captured"] = ydct(capt_base_fuel)
+                out["switched fuel"]["efficient-captured"] = ydct(capt_switch)
+            return out
+
+        brk_energy = brk(B, rem_base + rem_switch, elec_eff, 1.0, rem_switch, elec_eff)
+        brk_carb = brk(B, rem_base + rem_switch, elec_eff, self.carb_mult, None, None)
+        brk_cost = brk(B, rem_base + rem_switch, elec_eff, self.cost_mult, None, None)
+        brk_stock = {
+            "base fuel": {"baseline": ydct(1000.0), "efficient": ydct(0)},
+            "switched fuel": {"baseline": ydct(0), "efficient": ydct(250.0)}}
+        adj_out_break = {
+            "base fuel": {"stock": brk_stock["base fuel"], "energy": brk_energy["base fuel"],
+                          "carbon": brk_carb["base fuel"], "energy cost": brk_cost["base fuel"]},
+            "switched fuel": {
+                "stock": brk_stock["switched fuel"], "energy": brk_energy["switched fuel"],
+                "carbon": brk_carb["switched fuel"], "energy cost": brk_cost["switched fuel"]},
+            "fuel splits": {"baseline": fs_split_base, "efficient": fs_split_eff},
+            "captured fuel splits": {
+                "baseline": {"energy": ydct(1)}, "efficient": {"energy": capt_split}}}
+
+        # Engine and measure with only the attributes needed by 'compete_adj'
+        brk_vars = ["stock", "energy", "carbon", "energy cost"]
+        engine = object.__new__(run.Engine)
+        engine.handyvars = types.SimpleNamespace(
+            adj_vars=["stock", "energy", "carbon", "energy cost", "capital cost"],
+            delay_adj_vars=["energy", "carbon", "energy cost"],
+            mast_vars=["stock", "energy", "carbon", "cost"], brk_vars=brk_vars,
+            cost_brk_vars=[x for x in brk_vars if "cost" in x], conversion_eus=[])
+        engine.opts = types.SimpleNamespace(write_elec_conv_fracs=False)
+        measure = types.SimpleNamespace(
+            market_entry_year=entry_year, fug_e=None,
+            eff_fs_splt={self.adopt_scheme: {self.mseg_key: eff_fs_splt}},
+            markets={self.adopt_scheme: {"competed": {"mseg_adjust": {
+                "secondary mseg adjustments": {"market share": {
+                    "original energy (total captured)": {}}}}}}})
+        # Stock data for turnover and weighting calculations
+        adj_stk_trk = {
+            "total": {"all": ydct(1000.0), "measure": ydct(250.0)},
+            "competed": {"all": ydct(100.0), "measure": ydct(100.0)}}
+        min_entry_yr = 2026
+        weighting_yrs_map = {
+            yr: self.years[:ind + 1] for ind, yr in enumerate(self.years)
+            if int(yr) >= min_entry_yr}
+        adj_fracs = self.yr_dict(mkt_share)
+        added_fracs = self.yr_dict(0)
+        for yr in self.years:
+            engine.compete_adj(
+                adj_fracs, added_fracs, mast, adj_out_break, adj, mast_list_base, mast_list_eff,
+                adj_list_eff, adj_list_base, yr, self.mseg_key, measure, self.adopt_scheme,
+                min_entry_yr, adj_stk_trk, weighting_yrs_map, ["baseline", "efficient"])
+        return {
+            "brk": adj_out_break, "adj": adj, "mast": mast,
+            "s_pre": (rem_base + rem_switch) / eff_tot, "s_capt": s_capt_val,
+            "eff_capt": eff_capt, "eff_tot": eff_tot}
+
+    def check_split(self, res, s_expect, yr="2028"):
+        """Check post-competition fuel breakouts of efficient results against an expected split.
+
+        Args:
+            res (dict): Output of 'build'.
+            s_expect (float): Expected share of efficient results that remain with baseline fuel.
+            yr (string): Year to check.
+        """
+        brk = res["brk"]
+        for var, key_mast in [("energy", ["energy"]), ("carbon", ["carbon"]),
+                              ("energy cost", ["cost", "energy"])]:
+            # Adjusted total efficient results in the contributing microsegment
+            tot_eff = res["adj"]
+            for k in key_mast:
+                tot_eff = tot_eff[k]
+            tot_eff = tot_eff["total"]["efficient"][yr]
+            base_fuel_eff = brk["base fuel"][var]["efficient"][yr]
+            switch_eff = brk["switched fuel"][var]["efficient"][yr]
+            # Breakouts across fuels must sum to the adjusted total (independent of the split)
+            numpy.testing.assert_allclose(
+                base_fuel_eff + switch_eff, tot_eff, rtol=1e-9, err_msg=var)
+            # Split of the adjusted efficient results between fuels
+            numpy.testing.assert_allclose(
+                base_fuel_eff, s_expect * tot_eff, rtol=1e-9, atol=1e-9, err_msg=var)
+
+    def check_captured(self, res, expect_ratio, yr="2028"):
+        """Check post-competition efficient-captured energy against total efficient energy.
+
+        Args:
+            res (dict): Output of 'build'.
+            expect_ratio (float): Expected ratio of efficient-captured to total efficient energy.
+            yr (string): Year to check.
+        """
+        brk = res["brk"]
+        tot_eff = res["adj"]["energy"]["total"]["efficient"][yr]
+        capt_tot = res["mast"]["energy"]["total"]["efficient-captured"][yr]
+        numpy.testing.assert_allclose(capt_tot, expect_ratio * tot_eff, rtol=1e-9)
+        numpy.testing.assert_allclose(
+            res["adj"]["energy"]["total"]["efficient-captured"][yr], capt_tot, rtol=1e-9)
+        # By fuel, captured energy must sum to the overall captured energy
+        numpy.testing.assert_allclose(
+            brk["base fuel"]["energy"]["efficient-captured"][yr] +
+            brk["switched fuel"]["energy"]["efficient-captured"][yr], capt_tot, rtol=1e-9)
+
+    def test_full_fuel_switch_delayed_entry(self):
+        """Test that all adjusted efficient results of a delayed entry measure are switched."""
+        res = self.build(entry_year=2027, backup_frac=0)
+        # The un-adjusted split reflects stock that has not yet switched and must not be used
+        self.assertGreater(res["s_pre"], 0.9)
+        # No efficient results remain with the baseline fuel; all captured energy is switched,
+        # and efficient-captured energy equals the total efficient energy
+        self.check_split(res, 0)
+        self.check_captured(res, 1)
+
+    def test_dual_fuel_delayed_entry(self):
+        """Test that only the dual-fuel backup share of a delayed entry measure stays on gas."""
+        res = self.build(entry_year=2027, backup_frac=0.4)
+        self.assertGreater(res["s_pre"], 0.9)
+        # Backup gas is 10 of 13 captured units of energy; baseline fuel share is based on the
+        # captured stock only
+        self.assertAlmostEqual(res["s_capt"], 10 / 13)
+        self.check_split(res, res["s_capt"])
+        self.check_captured(res, 1)
+
+    def test_delayed_entry_array_market_shares(self):
+        """Test delayed entry fuel splits when market shares are arrays (e.g., sub-markets)."""
+        # Note: delayed entry calculations for later years re-use the (array valued) adjusted
+        # data from earlier years, so run all years
+        for backup_frac in [0, 0.4]:
+            res = self.build(
+                entry_year=2027, backup_frac=backup_frac, share=numpy.array([0.6, 0.3, 0.9]))
+            self.check_split(res, res["s_capt"])
+            self.check_captured(res, 1)
+
+    def test_delayed_entry_array_captured_energy_and_all_zero_guard(self):
+        """Test array-valued '_capt_e' (including partial and all-zero arrays) under seterr(raise)."""
+        old_err = numpy.seterr(all="raise")
+        try:
+            # Distribution-valued performance array (all non-zero and partial-zero draws)
+            for hp_arr in [numpy.array([0.15, 0.25, 0.35]), numpy.array([0.0, 0.20, 0.30])]:
+                for backup_frac in [0, 0.4]:
+                    res = self.build(entry_year=2027, backup_frac=backup_frac, hp_perf=hp_arr)
+                    self.check_split(res, res["s_capt"])
+                    # Non-zero draws rescale efficient-captured to total efficient; zero draw stays 0
+                    nz = res["eff_capt"] != 0
+                    tot_eff = res["adj"]["energy"]["total"]["efficient"]["2028"]
+                    capt_tot = res["mast"]["energy"]["total"]["efficient-captured"]["2028"]
+                    numpy.testing.assert_allclose(capt_tot[nz], tot_eff[nz], rtol=1e-9)
+                    numpy.testing.assert_allclose(capt_tot[~nz], 0.0, atol=1e-12)
+
+            # All-zero '_capt_e' array (e.g., before entry / zero captured stock): skips adj_t_cap
+            res_zero = self.build(
+                entry_year=2027, backup_frac=0, capt_frac=numpy.zeros(3),
+                hp_perf=numpy.array([0.15, 0.25, 0.35]))
+            numpy.testing.assert_allclose(
+                res_zero["mast"]["energy"]["total"]["efficient-captured"]["2028"],
+                numpy.zeros(3), atol=1e-12)
+        finally:
+            numpy.seterr(**old_err)
+
+    def test_no_delayed_entry_split_unchanged(self):
+        """Test that the pre-competition split still applies when entry is not delayed."""
+        for backup_frac in [0, 0.4]:
+            res = self.build(entry_year=2026, backup_frac=backup_frac)
+            self.check_split(res, res["s_pre"])
+            # Efficient-captured energy scales with the same market share as other results
+            self.check_captured(res, res["eff_capt"] / res["eff_tot"])
+
+    def test_delayed_entry_linked_segment_zero_stock_scales_capital_cost(self):
+        """Linked cooling segments (zeroed adj stock) scale baseline capital cost by anchor stock."""
+        res_anchor = self.build(entry_year=2027, backup_frac=0, linked_zero_stock=False)
+        res_linked = self.build(entry_year=2027, backup_frac=0, linked_zero_stock=True)
+        # In 2028, cum_compete_stk = 300 while anchor measure stock = 250 (b_e_ratio = 1.2 != 1.0);
+        # linked baseline AC capital cost must match the anchor-scaled factor (not b_e_ratio = 1.0)
+        anchor_base_scost = res_anchor["adj"]["cost"]["stock"]["total"]["baseline"]["2028"]
+        linked_base_scost = res_linked["adj"]["cost"]["stock"]["total"]["baseline"]["2028"]
+        self.assertAlmostEqual(linked_base_scost, anchor_base_scost, places=9)
+        self.assertAlmostEqual(
+            res_linked["mast"]["cost"]["stock"]["total"]["baseline"]["2028"],
+            anchor_base_scost, places=9)
+        # Confirm b_e_ratio = 1.2 was actually applied (unscaled b_e_ratio = 1.0 would be 5x/6x = 5/6)
+        self.assertAlmostEqual(linked_base_scost, 1000.0 * 0.6 * (300.0 / 250.0), places=9)
+        # Zeroed stock and efficient HP stock cost on the linked cooling segment stay zero
+        self.assertEqual(res_linked["adj"]["stock"]["total"]["measure"]["2028"], 0.0)
+        self.assertEqual(res_linked["adj"]["cost"]["stock"]["total"]["efficient"]["2028"], 0.0)
+
+
 # Offer external code execution (include all lines below this point in all
 # test files)
 def main():
