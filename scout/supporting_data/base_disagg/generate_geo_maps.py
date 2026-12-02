@@ -531,27 +531,6 @@ def replace_col_vals(df, tech):
     return df
 
 
-# Column holding each ResStock/ComStock sample's weight (the number of real
-# buildings/dwelling units it represents). Sample-level out.* energy
-# columns are per-model values, so they must be multiplied by this before
-# summing to a geography -- ComStock weights in particular vary widely
-# across samples, so unweighted sums misallocate energy between states/EMMs.
-WEIGHT_COL = "weight"
-
-
-def sample_weights(df, sector):
-    """Return the per-row sample weights of df as floats, raising a clear
-    error if the weight column is missing (e.g. a ComStock baseline.parquet
-    downloaded before download_buildstock.py kept the 'weight' column).
-    """
-    if WEIGHT_COL not in df.columns:
-        raise KeyError(
-            f"Sample weight column '{WEIGHT_COL}' not found in the {sector} "
-            f"data; energy disaggregation factors must be weighted. "
-            f"Re-run download_buildstock.py to fetch it.")
-    return df[WEIGHT_COL].astype(float)
-
-
 def process_end_use_energy(sector, filedir, filename, weathers, mymap,
                            scoutgeo_df, geos, outdir, fueltype='electricity',
                            preloaded_dfs=None):
@@ -565,8 +544,7 @@ def process_end_use_energy(sector, filedir, filename, weathers, mymap,
 
     mykeys = list(mymap)
     needed_cols = list(dict.fromkeys(
-        [county_col, 'in.state', WEIGHT_COL] +
-        [c for cols in mymap.values() for c in cols]
+        [county_col, 'in.state'] + [c for cols in mymap.values() for c in cols]
     ))
     for weath in weathers:
         print(f"  Processing {sector} end-use energy ({fueltype}) for {weath}...")
@@ -582,9 +560,8 @@ def process_end_use_energy(sector, filedir, filename, weathers, mymap,
 
         df.rename(columns={county_col: 'county', 'in.state': 'state'}, inplace=True)
 
-        weights = sample_weights(df, sector)
         for eu in mykeys:
-            df[eu] = df[mymap[eu]].sum(axis=1) * weights
+            df[eu] = df[mymap[eu]].sum(axis=1)
 
         df.reset_index(inplace=True)
         df = apply_geographies(df, scoutgeo_df, geos)
@@ -831,19 +808,10 @@ def process_tech_energy(sector, filedir, filename, weathers, mymap,
         if os.path.exists(os.path.join(mapping_dir, f"map_{sector[:3]}_{eu}.csv"))
     }
 
-    # Only copy the columns this step uses (geography, weight, energy and
-    # map-join columns) rather than the whole preloaded frame, which for
-    # ComStock is millions of rows and can exhaust memory.
-    keep_cols = list(dict.fromkeys(
-        [county_col, 'in.state', WEIGHT_COL] +
-        [c for cols in combined_map.values() for c in cols] +
-        [c for m in map_dfs.values() for c in m.columns if c != 'scout_tech']))
-
     for weath in weathers:
         print(f"  Processing {sector} tech energy for {weath}...")
         if preloaded_dfs is not None and weath in preloaded_dfs:
-            src = preloaded_dfs[weath]
-            df_all = src[[c for c in keep_cols if c in src.columns]].copy()
+            df_all = preloaded_dfs[weath].copy()
         else:
             df_all = pd.read_parquet(f"{filedir}{weath}/{filename}", engine='pyarrow')
             df_all = normalize_columns(df_all)
@@ -853,7 +821,6 @@ def process_tech_energy(sector, filedir, filename, weathers, mymap,
         df_all.reset_index(inplace=True)
         df_all = apply_geographies(df_all, scoutgeo_df, geos)
         df_all = df_all.dropna(subset=geos)
-        weights = sample_weights(df_all, sector)
 
         all_eu = pd.DataFrame()
         for eu in mykeys:
@@ -868,7 +835,7 @@ def process_tech_energy(sector, filedir, filename, weathers, mymap,
                              if c != 'scout_tech' and c in df_all.columns]
             needed_cols = list(dict.fromkeys(geos + eu_source_cols + map_join_cols))
             df = df_all[[c for c in needed_cols if c in df_all.columns]].copy()
-            df[eu] = df[eu_source_cols].sum(axis=1) * weights
+            df[eu] = df[eu_source_cols].sum(axis=1)
             df = df[df[eu] > 0]
 
             df = _apply_tech_map(df, map_dfs[eu])
