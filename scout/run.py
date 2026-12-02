@@ -6883,6 +6883,9 @@ class Engine(object):
             "code": {"duplicates": {}, "cum_fracs": {}},
             "bps": {"duplicates": {}, "cum_fracs": {}}} for n in range(2))
         onsite_times_apply_fracs, add_energy_times_apply_fracs = (None for n in range(2))
+        # Track cumulative converted stock on non-Heating end uses across stacked policy passes
+        # (since non-Heating breakout stock is intentionally left out of the measure reporting)
+        self._cdbps_non_ht_stk_conv = {}
         # Compile all codes/BPS policies into a master list; handle possible assessment of codes
         # without BPS, and vice versa
         if self.handyvars.codes is not None:
@@ -6904,8 +6907,9 @@ class Engine(object):
         # with the proper staging in cases where there are multiple start years per affected segment
         codes_plus_bps_list = sorted(codes_plus_bps_list, key=lambda x: x["start_yr"])
 
-        # Loop through codes and BPS policies one-by-one and reflect their effects, provided their
-        # applicable regions and building types intersect with those of active measures in analysis
+        # Parse policy parameters first so all onsite electrification provisions can be applied in
+        # Stage 1 before evaluating and applying additional energy/EUI reductions in Stage 2
+        parsed_policies = []
         for code_std in codes_plus_bps_list:
             # Set up conditions from input data: flag for code vs. standard, region and building
             # type, settings for level of onsite emissions reductions (if applicable), the years
@@ -6923,9 +6927,6 @@ class Engine(object):
             res_focus = any(
                 [x in self.handyvars.out_break_bldgtypes[bldg] for x in [
                     "single family home", "multi family home", "mobile home"]])
-            # Initialize a variable used to track additional code/BPS-driven relative energy
-            # improvements over what is already achieved in the efficient case
-            added_energy_reduce_frac = None
 
             # Determine code/BPS-specific information and the relative level of energy reduction
             # from the base case that the code/BPS requires, which is handled differently for codes
@@ -6954,6 +6955,8 @@ class Engine(object):
                 # For codes, set applicable building vintage to new (assume codes only apply to new
                 # buildings)
                 vint = "new"
+                bench_yr = None
+                bench_yr_fin = None
                 # For new building codes, energy use improvements apply only to new buildings
                 # constructed after the starting year of the policy and not to buildings that were
                 # constructed before the policy starting year but after the starting year in the
@@ -7037,174 +7040,27 @@ class Engine(object):
                     else:
                         impact_thres[yr] = 0
 
-            # Apply onsite emissions reduction requirements, if any, to measure data that applies
-            # to the current region/bldg/vintage combination
-            if onsite_reduce != 0:
-                # Convert onsite reduction input to a fraction (input as a percentage when there)
-                onsite_reduce_frac_tyr = onsite_reduce / 100
-                # Breakout onsite reduction requirements by year
-                onsite_reduce_frac = {}
-                for yr in self.handyvars.aeo_years:
-                    if yr not in active_yrs:
-                        onsite_reduce_frac[yr] = 0
-                    elif code_std_flag == "bps" and not (bench_yr is None) and \
-                            int(yr) >= bench_yr and int(yr) < start_yr:
-                        # For BPS, assume compliance/progress towards reduction begins in
-                        # the benchmark year and proceeds linearly towards the target reduction
-                        frac_yr = (int(yr) - bench_yr) / (start_yr - bench_yr)
-                        onsite_reduce_frac[yr] = onsite_reduce_frac_tyr * frac_yr
-                    elif int(yr) >= start_yr:
-                        onsite_reduce_frac[yr] = onsite_reduce_frac_tyr
-                    else:
-                        onsite_reduce_frac[yr] = 0
-                # Set default assumed conversion efficiency (1:1) to be updated below
-                rel_elec_eff = {var: {
-                    eu: {yr: 1 for yr in self.handyvars.aeo_years}
-                    for eu in self.handyvars.out_break_enduses.keys()}
-                    for var in self.handyvars.brk_vars}
-                # Pull electric measure stock/energy/carbon/energy cost data from all min.
-                # efficiency measures in the current set to use in determining the relative
-                # efficiency of switching from fossil-based to electric equipment to reduce onsite
-                # emissions (electrification is assumed method of to meet such code/BPS provisions).
-                # Supporting function sum_unit_elec_data yields ValueError when no minimum
-                # efficiency measure is available in the analysis for the current region/bldg type
-                # and vintage; allow code to continue while delivering a warning in such cases.
-                try:
-                    rel_elec_eff_init = self.sum_unit_elec_data(
-                        reg, bldg, vint, adopt_scheme, apply_yrs)
-                    # Finalize unit relative electric efficiency data; divide electric energy/carb/
-                    # cost by stock, do the same for fossil energy/carb/cost, and then compare the
-                    # unit-level elec. to the unit-level fossil performance. Handle zeros.
-                    rel_elec_eff = {var: {eu: {
-                        yr: ((rel_elec_eff_init["electric"][var][eu][yr] /
-                              rel_elec_eff_init["electric"]["stock"][eu][yr]) /
-                             (rel_elec_eff_init["fossil"][var][eu][yr] /
-                              rel_elec_eff_init["fossil"]["stock"][eu][yr]))
-                        if all([x != 0 for x in [
-                            rel_elec_eff_init["electric"]["stock"][eu][yr],
-                            rel_elec_eff_init["fossil"][var][eu][yr],
-                            rel_elec_eff_init["fossil"]["stock"][eu][yr]]]) else 1
-                        for yr in apply_yrs} for eu in rel_elec_eff_init[
-                            "electric"][var].keys()} for var in self.handyvars.brk_vars}
-                except ValueError:
-                    fmt.verboseprint(opts.verbose,
-                                     ("No measures flagged as basis for setting relative "
-                                      "efficiency of electric equipment for current region and "
-                                      "building type. Setting relative efficiency of conversion "
-                                      "to 1 across end uses and proceeding."),
-                                     "warning")
-                # Adjust onsite reduction frac. times apply frac. to account for overlaps
-                onsite_frac_already_in_place, onsite_times_apply_fracs = self.stack_impacts(
-                    code_std_flag, reg, bldg, regu_type, onsite_frac_already_in_place,
-                    onsite_reduce_frac, apply_frac, active_yrs, jurisdiction)
-                if end_yr_cap is not None:
-                    for yr in apply_yrs:
-                        if yr not in onsite_times_apply_fracs:
-                            onsite_times_apply_fracs[yr] = onsite_times_apply_fracs[end_yr_cap]
-                # Apply the effects of the onsite reduction
-                self.apply_code_bps_impacts(
-                    reg, bldg, vint, adopt_scheme, apply_yrs, onsite_times_apply_fracs,
-                    add_energy_times_apply_fracs, rel_elec_eff, prior_yr_rmv, m_cdbps, focus_yrs,
-                    res_focus, end_yr_cap=end_yr_cap)
-                # Reset onsite reduction levels to null after processing above to ensure they
-                # aren't applied twice when energy reductions are subsequently processed by the
-                # same function below
-                onsite_times_apply_fracs = None
-            else:
-                onsite_times_apply_fracs, rel_elec_eff = (None for n in range(2))
+            parsed_policies.append({
+                "code_std_flag": code_std_flag, "reg": reg, "bldg": bldg,
+                "onsite_reduce": onsite_reduce, "start_yr": start_yr,
+                "apply_frac": apply_frac, "regu_type": regu_type,
+                "jurisdiction": jurisdiction, "res_focus": res_focus,
+                "m_cdbps": m_cdbps, "active_yrs": active_yrs,
+                "apply_yrs": apply_yrs, "end_yr_cap": end_yr_cap,
+                "vint": vint, "prior_yr_rmv": prior_yr_rmv,
+                "bench_yr": bench_yr, "bench_yr_fin": bench_yr_fin,
+                "impact_thres_tyr": impact_thres_tyr, "impact_thres": impact_thres})
 
-            # Determine how much (if any) additional energy reductions must be reflected to
-            # meet a code/BPS requirement for a given region/bldg/vintage, after having already
-            # reflected the performance impacts of electrification from codes/BPS above
-            if impact_thres_tyr != 0:
-                # Flag any already-available codes/BPS measures (added on top of initial input
-                # measures for postprocessing) that should be reflected in energy sums to determine
-                # whether measure set collectively meets energy target
-                if code_std_flag == "code":
-                    code_bps_meas_to_sum = [m for m in [
-                        codes_res_measure, codes_com_measure] if len(
-                        m.reg_brk) != 0 and reg in m.reg_brk and bldg in m.bldg_vnt_brk]
-                else:
-                    code_bps_meas_to_sum = [m for m in [
-                        bps_res_measure, bps_com_measure] if len(
-                        m.reg_brk) != 0 and reg in m.reg_brk and bldg in m.bldg_vnt_brk]
-                # Sum efficient and base-case energy use for current region/building type/vintage
-                # and across all measures; these sums will be compared to determine the relative
-                # overall energy improvement in the efficient case vs. the baseline, which in turn
-                # is compared against the improvement required by the code/BPS. Also aggregate
-                # cost data so that an overall cost per unit savings can be calculated.
-                energy_capcost_sums = self.sum_energy_and_cost_data(
-                    reg, bldg, vint, adopt_scheme, prior_yr_rmv, code_bps_meas_to_sum)
-
-                # Calculate average incremental capital cost of energy savings in the measure set;
-                # invert cost difference such that negative incremental costs (efficient is more
-                # than base) are aggregated as a positive capital cost later
-                if "capital cost" in energy_capcost_sums:
-                    inc_capcost = {
-                         yr: -1 * (energy_capcost_sums["capital cost"]["baseline"][yr] -
-                                   energy_capcost_sums["capital cost"]["efficient"][yr]) / denom
-                         if (denom := (energy_capcost_sums["energy"]["baseline"][yr] -
-                                       energy_capcost_sums["energy"]["efficient"][yr])) != 0
-                         else 0.0
-                         for yr in self.handyvars.aeo_years
-                     }
-                else:
-                    inc_capcost = False
-
-                # Finalize determination of relative energy reduction in the efficient case. For
-                # BPS, this is normalized by sf and compared to a benchmark baseline year. For
-                # codes, this is relative to the baseline energy use in each year.
-                if code_std_flag == "bps":
-                    # Further normalize energy sums by square foot (to get EUI) if BPS is being
-                    # assessed, since BPS generally target EUI reductions and this is the metric
-                    # used in the input data for this policy
-
-                    energy_sums_sf = self.sf_norm(
-                        energy_capcost_sums["energy"], msegs, reg, bldg, vint)
-                    energy_reduce_frac = {
-                        yr: 1 - (energy_sums_sf["efficient"][yr] /
-                                 energy_sums_sf["baseline"][bench_yr_fin]) if
-                        (yr in active_yrs and energy_sums_sf["baseline"][bench_yr_fin] != 0) else 0
-                        for yr in self.handyvars.aeo_years}
-                else:
-                    energy_reduce_frac = {
-                        yr: 1 - (energy_capcost_sums["energy"]["efficient"][yr] /
-                                 energy_capcost_sums["energy"]["baseline"][yr])
-                        if (yr in active_yrs and energy_capcost_sums["energy"][
-                            "baseline"][yr] != 0) else 0
-                        for yr in self.handyvars.aeo_years}
-
-                # Determine additional fractional energy (and carbon/cost) reduction vs. baseline
-                # that must be applied to meet codes/BPS requirements in each year, if any; if
-                # relative reduction in efficient case already meets or exceeds code/BPS
-                # requirement, set to zero
-                if energy_reduce_frac:
-                    added_energy_reduce_frac = {
-                        yr: impact_thres[yr] - energy_reduce_frac[yr] if
-                        impact_thres[yr] > energy_reduce_frac[yr] else 0 for
-                        yr in self.handyvars.aeo_years}
-                    # Ensure that the added energy reduction fraction never goes above 1
-                    added_energy_reduce_frac = {
-                        yr: added_energy_reduce_frac[yr] if added_energy_reduce_frac[yr] <= 1 else 1
-                        for yr in self.handyvars.aeo_years
-                    }
-                    # Adjust energy reduction frac. times apply frac. to account for overlaps
-                    add_energy_frac_already_in_place, add_energy_times_apply_fracs = \
-                        self.stack_impacts(code_std_flag, reg, bldg, regu_type,
-                                           add_energy_frac_already_in_place,
-                                           added_energy_reduce_frac, apply_frac, active_yrs,
-                                           jurisdiction)
-                    if end_yr_cap is not None:
-                        for yr in apply_yrs:
-                            if yr not in add_energy_times_apply_fracs:
-                                add_energy_times_apply_fracs[yr] = \
-                                    add_energy_times_apply_fracs[end_yr_cap]
-                    # Apply additional energy reduction requirements to the efficient case data for
-                    # a given region/bldg/vintage
-                    self.apply_code_bps_impacts(
-                        reg, bldg, vint, adopt_scheme, apply_yrs, onsite_times_apply_fracs,
-                        add_energy_times_apply_fracs, rel_elec_eff, prior_yr_rmv, m_cdbps,
-                        focus_yrs, res_focus, inc_capcost, end_yr_cap=end_yr_cap)
+        # Exclude 'unspecified' building microsegments during code/BPS assessment and restore
+        # them afterward so non-building SEDS fuel stays in reported sector totals untouched
+        held_unspecified = self._hold_aside_unspecified_for_codes_bps(adopt_scheme)
+        try:
+            self._apply_parsed_codes_bps(
+                opts, adopt_scheme, msegs, focus_yrs, parsed_policies,
+                onsite_frac_already_in_place, add_energy_frac_already_in_place,
+                codes_res_measure, codes_com_measure, bps_res_measure, bps_com_measure)
+        finally:
+            self._restore_unspecified_after_codes_bps(held_unspecified)
 
         # Ensure that no blank codes or BPS measures are returned and written out
         fin_code_bps_meas = [m for m in [
@@ -7212,6 +7068,366 @@ class Engine(object):
             len(m.reg_brk) != 0]
 
         return fin_code_bps_meas
+
+    def _hold_aside_unspecified_for_codes_bps(self, adopt_scheme):
+        """Temporarily subtract 'unspecified' building microsegments before code/BPS processing."""
+        held = []
+        cost_conv = getattr(self.handyvars, "cost_convert", None) or {}
+        out_fuels = getattr(self.handyvars, "out_break_fuels", {}) or {}
+        eus_w_fsplits = getattr(self.handyvars, "out_break_eus_w_fsplits", []) or []
+        com_bldgs = getattr(
+            self.handyvars, "com_bldg_types",
+            ["assembly", "education", "food sales", "food service", "health care", "lodging",
+             "large office", "small office", "mercantile/service", "warehouse", "other",
+             "unspecified"])
+
+        def _sub_dict(target, delta_by_yr, scale=1.0):
+            if not isinstance(target, dict) or not target:
+                return
+            applied = {}
+            for yr, dval in delta_by_yr.items():
+                if yr not in target or dval == 0:
+                    continue
+                old_val = target[yr]
+                new_val = old_val - (dval * scale)
+                if not isinstance(new_val, numpy.ndarray) and -1e-9 < new_val < 0:
+                    new_val = 0.0
+                applied[yr] = old_val - new_val
+                target[yr] = new_val
+            if applied:
+                held.append((target, applied))
+
+        for m in self.measures:
+            btypes = getattr(m, "bldg_type", None)
+            has_unspec = ("unspecified" in btypes if isinstance(btypes, (list, tuple, set))
+                          else btypes == "unspecified")
+            if not has_unspec:
+                continue
+            comp_mkts = getattr(m, "markets", {}).get(adopt_scheme, {}).get("competed", {})
+            ctb = comp_mkts.get("mseg_adjust", {}).get("contributing mseg keys and values")
+            if not ctb:
+                continue
+            for mseg_key, adj in ctb.items():
+                key_list = _literal_eval_cached(mseg_key)
+                if len(key_list) < 6 or key_list[2] != "unspecified":
+                    continue
+                out_cz = next((cz[0] for cz in self.handyvars.out_break_czones.items()
+                               if key_list[1] in cz[1]), None)
+                out_bldg = next((b[0] for b in self.handyvars.out_break_bldgtypes.items()
+                                 if key_list[2] in b[1] and key_list[-1] in b[1]), None)
+                if out_cz is None or out_bldg is None:
+                    continue
+                out_eu = None
+                if key_list[4] == "other":
+                    out_eu = "Refrigeration" if key_list[5] == "freezers" else "Other"
+                elif "lighting gain" in key_list:
+                    out_eu = "Lighting"
+                else:
+                    for eu_k, eu_v in self.handyvars.out_break_enduses.items():
+                        if key_list[4] in eu_v and (
+                            (eu_k in ["Heating (Equip.)", "Cooling (Equip.)"] and
+                                key_list[5] == "supply") or
+                            (eu_k in ["Heating (Env.)", "Cooling (Env.)"] and
+                                key_list[5] == "demand" and key_list[0] == "primary") or
+                            eu_k not in ["Heating (Equip.)", "Cooling (Equip.)",
+                                         "Heating (Env.)", "Cooling (Env.)"]):
+                            out_eu = eu_k
+                if out_eu is None:
+                    continue
+                out_fuel_save = ""
+                detail = len(out_fuels) > 2
+                if len(out_fuels) != 0 and out_eu in eus_w_fsplits:
+                    for f_k, f_v in out_fuels.items():
+                        if key_list[3] in f_v:
+                            if detail and key_list[3] == "other fuel":
+                                if f_k == "Distillate/Other" and (
+                                    (key_list[-2] is not None and any(
+                                        x in key_list[-2] for x in ["coal", "kerosene"])) or
+                                        key_list[2] in com_bldgs):
+                                    out_fuel_save = f_k
+                                elif (f_k == "Biomass" and key_list[-2] is not None and
+                                      "wood" in key_list[-2]):
+                                    out_fuel_save = f_k
+                                elif f_k == "Propane":
+                                    out_fuel_save = f_k
+                            else:
+                                out_fuel_save = f_k
+                fs_to = getattr(m, "fuel_switch_to", None)
+                out_fuel_gain = ""
+                if out_fuel_save:
+                    if fs_to == "electricity" and out_fuel_save != "Electric":
+                        out_fuel_gain = "Electric"
+                    elif fs_to not in [None, "electricity"] and out_fuel_save == "Electric":
+                        if detail:
+                            for f_k, f_v in out_fuels.items():
+                                if fs_to in f_v and (
+                                    key_list[3] != "other fuel" or
+                                        (f_k == "Distillate/Other" and key_list[2] in com_bldgs)):
+                                    out_fuel_gain = f_k
+                        else:
+                            out_fuel_gain = "Non-Electric"
+
+                for brk_var in self.handyvars.brk_vars:
+                    bm = self.handyvars.brk_mast_map[brk_var]
+                    mast_var, mast_sub_var = bm if isinstance(bm, list) else (bm, False)
+                    if brk_var == "stock":
+                        adj_base = adj["stock"]["total"]["all"]
+                        adj_eff = adj["stock"]["total"]["measure"]
+                        mast_base = comp_mkts["master_mseg"]["stock"]["total"]["all"]
+                        mast_eff = comp_mkts["master_mseg"]["stock"]["total"]["measure"]
+                        mast_save = None
+                        save_scale = 1.0
+                    elif not mast_sub_var:
+                        adj_base = adj[mast_var]["total"]["baseline"]
+                        adj_eff = adj[mast_var]["total"]["efficient"]
+                        mast_base = comp_mkts["master_mseg"][mast_var]["total"]["baseline"]
+                        mast_eff = comp_mkts["master_mseg"][mast_var]["total"]["efficient"]
+                        mast_save = getattr(m, "savings", {}).get(adopt_scheme, {}).get(
+                            "competed", {}).get(mast_var, {}).get("savings")
+                        save_scale = 1.0
+                    else:
+                        adj_base = adj[mast_var][mast_sub_var]["total"]["baseline"]
+                        adj_eff = adj[mast_var][mast_sub_var]["total"]["efficient"]
+                        mast_base = (
+                            comp_mkts["master_mseg"][mast_var][mast_sub_var]["total"]["baseline"])
+                        mast_eff = (
+                            comp_mkts["master_mseg"][mast_var][mast_sub_var]["total"]["efficient"])
+                        mast_save = getattr(m, "savings", {}).get(adopt_scheme, {}).get(
+                            "competed", {}).get(mast_sub_var, {}).get("cost savings")
+                        save_scale = cost_conv.get(mast_sub_var, 1.0)
+
+                    brk_var_dict = comp_mkts["mseg_out_break"][brk_var]
+
+                    def _leaf(case_key, fuel_key, _bvd=brk_var_dict):
+                        d = _bvd.get(case_key, {}).get(out_cz, {}).get(out_bldg, {}).get(out_eu)
+                        if isinstance(d, dict) and fuel_key:
+                            d = d.get(fuel_key)
+                        return d if isinstance(d, dict) else None
+
+                    eff_fuel = out_fuel_gain if out_fuel_gain else out_fuel_save
+                    _sub_dict(_leaf("baseline", out_fuel_save), adj_base)
+                    _sub_dict(_leaf("efficient", eff_fuel), adj_eff)
+                    if brk_var == "energy":
+                        adj_ec = adj["energy"]["total"].get("efficient-captured")
+                        if adj_ec:
+                            _sub_dict(_leaf("efficient-captured", eff_fuel), adj_ec)
+                    if brk_var != "stock":
+                        if not out_fuel_gain:
+                            save_delta = {yr: adj_base[yr] - adj_eff[yr] for yr in adj_base}
+                            _sub_dict(_leaf("savings", out_fuel_save), save_delta)
+                        else:
+                            _sub_dict(_leaf("savings", out_fuel_save), adj_base)
+                            _sub_dict(_leaf("savings", out_fuel_gain),
+                                      {yr: -v for yr, v in adj_eff.items()})
+                    _sub_dict(mast_base, adj_base)
+                    _sub_dict(mast_eff, adj_eff)
+                    if mast_save is not None:
+                        save_delta = {yr: adj_base[yr] - adj_eff[yr] for yr in adj_base}
+                        _sub_dict(mast_save, save_delta, scale=save_scale)
+        return held
+
+    @staticmethod
+    def _restore_unspecified_after_codes_bps(held):
+        """Restore 'unspecified' building microsegments held aside during code/BPS processing."""
+        for target, applied in reversed(held):
+            for yr, dval in applied.items():
+                target[yr] += dval
+
+    def _apply_parsed_codes_bps(self, opts, adopt_scheme, msegs, focus_yrs, parsed_policies,
+                                onsite_frac_already_in_place, add_energy_frac_already_in_place,
+                                codes_res_measure, codes_com_measure,
+                                bps_res_measure, bps_com_measure):
+        """Run Stage 1 (onsite conversions) and Stage 2 (EUI/energy cuts) across parsed policies."""
+        # Stage 1: Apply all onsite emissions reduction (electrification) requirements across
+        # policies first, so stacked electrification provisions do not operate on energy pools
+        # already shrunk by earlier energy/EUI reductions and Stage 2 EUI/stretch checks reflect
+        # full post-electrification building energy performance
+        for p in parsed_policies:
+            if p["onsite_reduce"] == 0:
+                continue
+            code_std_flag, reg, bldg, onsite_reduce, start_yr, apply_frac, regu_type, \
+                jurisdiction, res_focus, m_cdbps, active_yrs, apply_yrs, end_yr_cap, \
+                vint, prior_yr_rmv, bench_yr = [p[k] for k in [
+                    "code_std_flag", "reg", "bldg", "onsite_reduce", "start_yr", "apply_frac",
+                    "regu_type", "jurisdiction", "res_focus", "m_cdbps", "active_yrs",
+                    "apply_yrs", "end_yr_cap", "vint", "prior_yr_rmv", "bench_yr"]]
+            # Convert onsite reduction input to a fraction (input as a percentage when there)
+            onsite_reduce_frac_tyr = onsite_reduce / 100
+            # Breakout onsite reduction requirements by year
+            onsite_reduce_frac = {}
+            for yr in self.handyvars.aeo_years:
+                if yr not in active_yrs:
+                    onsite_reduce_frac[yr] = 0
+                elif code_std_flag == "bps" and not (bench_yr is None) and \
+                        int(yr) >= bench_yr and int(yr) < start_yr:
+                    # For BPS, assume compliance/progress towards reduction begins in
+                    # the benchmark year and proceeds linearly towards the target reduction
+                    frac_yr = (int(yr) - bench_yr) / (start_yr - bench_yr)
+                    onsite_reduce_frac[yr] = onsite_reduce_frac_tyr * frac_yr
+                elif int(yr) >= start_yr:
+                    onsite_reduce_frac[yr] = onsite_reduce_frac_tyr
+                else:
+                    onsite_reduce_frac[yr] = 0
+            # Set default assumed conversion efficiency (1:1) to be updated below
+            rel_elec_eff = {var: {
+                eu: {yr: 1 for yr in self.handyvars.aeo_years}
+                for eu in self.handyvars.out_break_enduses.keys()}
+                for var in self.handyvars.brk_vars}
+            # Pull electric measure stock/energy/carbon/energy cost data from all min.
+            # efficiency measures in the current set to use in determining the relative
+            # efficiency of switching from fossil-based to electric equipment to reduce onsite
+            # emissions (electrification is assumed method of to meet such code/BPS provisions).
+            # Supporting function sum_unit_elec_data yields ValueError when no minimum
+            # efficiency measure is available in the analysis for the current region/bldg type
+            # and vintage; allow code to continue while delivering a warning in such cases.
+            try:
+                rel_elec_eff_init = self.sum_unit_elec_data(
+                    reg, bldg, vint, adopt_scheme, apply_yrs)
+                # Finalize unit relative electric efficiency data; divide electric energy/carb/
+                # cost by stock, do the same for fossil energy/carb/cost, and then compare the
+                # unit-level elec. to the unit-level fossil performance. Handle zeros.
+                rel_elec_eff = {var: {eu: {
+                    yr: ((rel_elec_eff_init["electric"][var][eu][yr] /
+                          rel_elec_eff_init["electric"]["stock"][eu][yr]) /
+                         (rel_elec_eff_init["fossil"][var][eu][yr] /
+                          rel_elec_eff_init["fossil"]["stock"][eu][yr]))
+                    if all([x != 0 for x in [
+                        rel_elec_eff_init["electric"]["stock"][eu][yr],
+                        rel_elec_eff_init["fossil"][var][eu][yr],
+                        rel_elec_eff_init["fossil"]["stock"][eu][yr]]]) else 1
+                    for yr in apply_yrs} for eu in rel_elec_eff_init[
+                        "electric"][var].keys()} for var in self.handyvars.brk_vars}
+            except ValueError:
+                fmt.verboseprint(opts.verbose,
+                                 ("No measures flagged as basis for setting relative "
+                                  "efficiency of electric equipment for current region and "
+                                  "building type. Setting relative efficiency of conversion "
+                                  "to 1 across end uses and proceeding."),
+                                 "warning")
+            # Adjust onsite reduction frac. times apply frac. to account for overlaps
+            onsite_frac_already_in_place, onsite_times_apply_fracs = self.stack_impacts(
+                code_std_flag, reg, bldg, regu_type, onsite_frac_already_in_place,
+                onsite_reduce_frac, apply_frac, active_yrs, jurisdiction)
+            if end_yr_cap is not None:
+                for yr in apply_yrs:
+                    if yr not in onsite_times_apply_fracs:
+                        onsite_times_apply_fracs[yr] = onsite_times_apply_fracs[end_yr_cap]
+            # Apply the effects of the onsite reduction
+            self.apply_code_bps_impacts(
+                reg, bldg, vint, adopt_scheme, apply_yrs, onsite_times_apply_fracs,
+                None, rel_elec_eff, prior_yr_rmv, m_cdbps, focus_yrs,
+                res_focus, end_yr_cap=end_yr_cap)
+
+        # Snapshot post-Stage-1 (post-electrification, pre-energy-reduction) energy and capital
+        # cost sums per unique segment/cutoff so stacked Stage 2 energy/EUI policies measure
+        # building-wide baseline/efficient gaps and incremental capital costs before Stage 2
+        # transfers baseline/efficient energy onto the code/BPS measures
+        pre_energy_reduce_sums = {}
+        for p in parsed_policies:
+            if p["impact_thres_tyr"] == 0:
+                continue
+            sum_key = (
+                p["code_std_flag"], p["reg"], p["bldg"], p["vint"], p["prior_yr_rmv"])
+            if sum_key not in pre_energy_reduce_sums:
+                if p["code_std_flag"] == "code":
+                    code_bps_meas_to_sum = [m for m in [
+                        codes_res_measure, codes_com_measure] if len(
+                        m.reg_brk) != 0 and p["reg"] in m.reg_brk and p["bldg"] in m.bldg_vnt_brk]
+                else:
+                    code_bps_meas_to_sum = [m for m in [
+                        bps_res_measure, bps_com_measure] if len(
+                        m.reg_brk) != 0 and p["reg"] in m.reg_brk and p["bldg"] in m.bldg_vnt_brk]
+                pre_energy_reduce_sums[sum_key] = self.sum_energy_and_cost_data(
+                    p["reg"], p["bldg"], p["vint"], adopt_scheme, p["prior_yr_rmv"],
+                    code_bps_meas_to_sum)
+
+        # Stage 2: Determine and apply any additional energy/EUI reductions needed to meet code/BPS
+        # requirements after reflecting all onsite electrification impacts from Stage 1
+        for p in parsed_policies:
+            if p["impact_thres_tyr"] == 0:
+                continue
+            code_std_flag, reg, bldg, apply_frac, regu_type, jurisdiction, res_focus, \
+                m_cdbps, active_yrs, apply_yrs, end_yr_cap, vint, prior_yr_rmv, \
+                bench_yr_fin, impact_thres = [p[k] for k in [
+                    "code_std_flag", "reg", "bldg", "apply_frac", "regu_type", "jurisdiction",
+                    "res_focus", "m_cdbps", "active_yrs", "apply_yrs", "end_yr_cap", "vint",
+                    "prior_yr_rmv", "bench_yr_fin", "impact_thres"]]
+            energy_capcost_sums = pre_energy_reduce_sums[(
+                code_std_flag, reg, bldg, vint, prior_yr_rmv)]
+
+            # Calculate average incremental capital cost of energy savings across energy-saving
+            # non-reference-case measures in the segment, floored at zero; if a year has no
+            # positive energy savings, carry forward the most recent positive-savings year's
+            # incremental cost (or default to zero if none exists)
+            if "capital cost" in energy_capcost_sums:
+                inc_capcost = {}
+                last_pos_inc_capcost = 0.0
+                inc_e = energy_capcost_sums["inc_capcost_energy"]
+                inc_c = energy_capcost_sums["capital cost"]
+                for yr in self.handyvars.aeo_years:
+                    denom = inc_e["baseline"][yr] - inc_e["efficient"][yr]
+                    if denom > 0:
+                        yr_inc_capcost = max(
+                            (inc_c["efficient"][yr] - inc_c["baseline"][yr]) / denom,
+                            0.0)
+                        last_pos_inc_capcost = yr_inc_capcost
+                        inc_capcost[yr] = yr_inc_capcost
+                    else:
+                        inc_capcost[yr] = last_pos_inc_capcost
+            else:
+                inc_capcost = False
+
+            # Finalize determination of relative energy reduction in the efficient case. For
+            # BPS, this is normalized by sf and compared to a benchmark baseline year. For
+            # codes, this is relative to the baseline energy use in each year.
+            if code_std_flag == "bps":
+                energy_sums_sf = self.sf_norm(
+                    {k: dict(v) for k, v in energy_capcost_sums["energy"].items()},
+                    msegs, reg, bldg, vint)
+                energy_reduce_frac = {
+                    yr: 1 - (energy_sums_sf["efficient"][yr] /
+                             energy_sums_sf["baseline"][bench_yr_fin]) if
+                    (yr in active_yrs and energy_sums_sf["baseline"][bench_yr_fin] != 0) else 0
+                    for yr in self.handyvars.aeo_years}
+            else:
+                energy_reduce_frac = {
+                    yr: 1 - (energy_capcost_sums["energy"]["efficient"][yr] /
+                             energy_capcost_sums["energy"]["baseline"][yr])
+                    if (yr in active_yrs and energy_capcost_sums["energy"][
+                        "baseline"][yr] != 0) else 0
+                    for yr in self.handyvars.aeo_years}
+
+            # Determine additional fractional energy (and carbon/cost) reduction vs. baseline
+            # that must be applied to meet codes/BPS requirements in each year, if any; if
+            # relative reduction in efficient case already meets or exceeds code/BPS
+            # requirement, set to zero
+            if energy_reduce_frac:
+                added_energy_reduce_frac = {
+                    yr: impact_thres[yr] - energy_reduce_frac[yr] if
+                    impact_thres[yr] > energy_reduce_frac[yr] else 0 for
+                    yr in self.handyvars.aeo_years}
+                # Ensure that the added energy reduction fraction never goes above 1
+                added_energy_reduce_frac = {
+                    yr: added_energy_reduce_frac[yr] if added_energy_reduce_frac[yr] <= 1 else 1
+                    for yr in self.handyvars.aeo_years
+                }
+                # Adjust energy reduction frac. times apply frac. to account for overlaps
+                add_energy_frac_already_in_place, add_energy_times_apply_fracs = \
+                    self.stack_impacts(code_std_flag, reg, bldg, regu_type,
+                                       add_energy_frac_already_in_place,
+                                       added_energy_reduce_frac, apply_frac, active_yrs,
+                                       jurisdiction)
+                if end_yr_cap is not None:
+                    for yr in apply_yrs:
+                        if yr not in add_energy_times_apply_fracs:
+                            add_energy_times_apply_fracs[yr] = \
+                                add_energy_times_apply_fracs[end_yr_cap]
+                # Apply additional energy reduction requirements to the efficient case data for
+                # a given region/bldg/vintage
+                self.apply_code_bps_impacts(
+                    reg, bldg, vint, adopt_scheme, apply_yrs, None,
+                    add_energy_times_apply_fracs, None, prior_yr_rmv, m_cdbps,
+                    focus_yrs, res_focus, inc_capcost, end_yr_cap=end_yr_cap)
 
     def stack_impacts(self, code_std_flag, reg, bldg, regu_type, frac_already_in_place, impact_frac,
                       apply_frac, apply_yrs, jurisdiction=None):
@@ -7252,27 +7468,27 @@ class Engine(object):
                     )
                 for yr in apply_yrs:
                     if yr in frac_already_in_place[code_std_flag]["cum_fracs"][reg][bldg].keys():
-                        # Reduce applicability fraction by what is already in place, but ensure
-                        # that applicability fraction is never below zero
-                        if (dup_policy or regu_type != "local") and (
-                            impact_times_apply_frac[yr] - frac_already_in_place[code_std_flag][
-                                "cum_fracs"][reg][bldg][yr]) >= 0:
-                            impact_times_apply_frac[yr] = \
-                                impact_times_apply_frac[yr] - frac_already_in_place[code_std_flag][
-                                "cum_fracs"][reg][bldg][yr]
-                        elif (not dup_policy and regu_type == "local") and (
-                            frac_already_in_place[code_std_flag]["cum_fracs"][reg][bldg][yr] +
-                                impact_times_apply_frac[yr]) > 1:
-                            impact_times_apply_frac[yr] = 1 - frac_already_in_place[code_std_flag][
-                                "cum_fracs"][reg][bldg][yr]
-                        elif (dup_policy or regu_type != "local"):
-                            impact_times_apply_frac[yr] = 0
-                        frac_already_in_place[code_std_flag]["cum_fracs"][reg][bldg][yr] += \
-                            impact_times_apply_frac[yr]
+                        prev_cum = frac_already_in_place[code_std_flag][
+                            "cum_fracs"][reg][bldg][yr]
+                        # Compute additive share of the original unadjusted segment first, then
+                        # convert to the conditional fraction of the remaining (1 - prev_cum)
+                        # residual pool since apply_onsite_reduce / adjust_data mutate in place
+                        if dup_policy or regu_type != "local":
+                            add_frac = max(0, min(
+                                impact_times_apply_frac[yr] - prev_cum, 1 - prev_cum))
+                        else:
+                            add_frac = max(0, min(
+                                impact_times_apply_frac[yr], 1 - prev_cum))
+                        frac_already_in_place[code_std_flag]["cum_fracs"][reg][bldg][yr] = \
+                            prev_cum + add_frac
+                        impact_times_apply_frac[yr] = (
+                            add_frac / (1 - prev_cum) if (add_frac > 0 and prev_cum < 1) else 0)
                     else:
                         # Set applicability fraction for given region and bldg type
+                        add_frac = max(0, min(impact_times_apply_frac[yr], 1))
                         frac_already_in_place[code_std_flag]["cum_fracs"][reg][bldg][yr] = \
-                            impact_times_apply_frac[yr]
+                            add_frac
+                        impact_times_apply_frac[yr] = add_frac
                 # Record the jurisdiction of the policy that was represented
                 policy_key = (jurisdiction, apply_frac) if jurisdiction is not None else apply_frac
                 frac_already_in_place[code_std_flag]["duplicates"][reg][bldg].append(policy_key)
@@ -7334,8 +7550,19 @@ class Engine(object):
                 any([x in self.handyvars.out_break_bldgtypes[bldg] for x in m_s.bldg_type]) and
                 vint in m_s.structure_type)]:
 
-            # Set measure fuel type attribute for later use in tracking fuel switching
+            # Set measure fuel, end use, and technology attributes for tracking fuel switching
+            # and checking exogenous conversion rate coverage
             meas_fuel, meas_eus = [m.fuel_type["primary"], m.end_use["primary"]]
+            m_tech = getattr(m, "technology", None)
+            meas_tech = m_tech["primary"] if isinstance(m_tech, dict) else m_tech
+            m_usr_opts = getattr(m, "usr_opts", {}) or {}
+            if getattr(self.handyvars, "exog_rates", False):
+                exog_eus = (
+                    m_usr_opts.get("exog_hp_end_uses") or
+                    getattr(self.handyvars, "conversion_eus", None) or
+                    ["heating", "water heating", "drying", "cooking", "other"])
+            else:
+                exog_eus = None
 
             # Set shorthand for measure ComStock gap fraction attribute
             if hasattr(m, "gap_wts"):
@@ -7439,7 +7666,8 @@ class Engine(object):
                         onsite_times_apply_fracs, rel_elec_eff[brk_var], prior_yr_rmv, brk_var,
                         cdbps_regs, cdbps_bldgs, cdbps_eus, focus_yrs, reg, bldg, vint, meas_fuel,
                         meas_eus, res_focus, meas_gap_fracs, cdbps_gap_fracs, adopt_scheme,
-                        end_yr_cap=end_yr_cap)
+                        end_yr_cap=end_yr_cap, meas_tech=meas_tech, exog_eus=exog_eus,
+                        meas_id=id(m))
                 # Apply any additional energy reduction requirements, leveraging data shorthands
                 # above. Note that stock and stock cost totals are currently unadjusted for energy
                 # code reductions, such that per unit energy/carb/energy cost will be reduced and
@@ -7482,7 +7710,7 @@ class Engine(object):
             reg, bldg, apply_yrs, onsite_times_apply_fracs, rel_elec_eff,
             prior_yr_rmv, var, cdbps_regs, cdbps_bldgs, cdbps_eus, focus_yrs, reg_in, bldg_in,
             vint_in, meas_fuel, meas_eus, res_focus, meas_gap_fracs, cdbps_gap_fracs, adopt_scheme,
-            end_yr_cap=None):
+            end_yr_cap=None, meas_tech=None, exog_eus=None, meas_id=None):
         """Apply onsite emissions reductions required via code/BPS.
 
         Args:
@@ -7526,12 +7754,33 @@ class Engine(object):
             end_yr_cap (int or NoneType): Flag for end year cap on new building codes.
         """
 
+        meas_is_wood_or_hp = (
+            meas_tech is not None and (
+                (isinstance(meas_tech, str) and (
+                    "HP" in meas_tech or "stove (wood)" in meas_tech)) or
+                (isinstance(meas_tech, list) and (
+                    "stove (wood)" in meas_tech or
+                    all(["HP" in str(t) for t in meas_tech])))))
+
         # Loop through all applicable end uses for the given region/building type/vintage breakout
         for eu in brk_dat_base[reg][bldg].keys():
             # Ensure that all electric unit performance data are complete/non-null for end use;
             # if not, move on to next end use
             if eu not in rel_elec_eff.keys():
                 continue
+            # Skip onsite code/BPS electrification for segments already governed by exogenous
+            # conversion rates (which embed code/BPS switching shares from the source scenario)
+            if exog_eus is not None and not meas_is_wood_or_hp:
+                if (eu == "Heating (Equip.)" and "heating" in exog_eus) or \
+                   (eu == "Cooling (Equip.)" and "heating" in exog_eus and
+                        meas_eus is not None and "heating" in meas_eus) or \
+                   (eu == "Water Heating" and "water heating" in exog_eus) or \
+                   (eu == "Cooking" and "cooking" in exog_eus) or \
+                   (eu == "Other" and meas_eus is not None and (
+                       ("drying" in meas_eus and "drying" in exog_eus) or
+                       (any([x in meas_eus for x in ["other", "unspecified"]]) and
+                           "other" in exog_eus))):
+                    continue
             # If no fuel breakouts are present for the given end use, no onsite reductions
             # are reflected b/c there is no opportunity for electrification/onsite reductions
             if self.handyvars.aeo_years[0] in brk_dat_base[reg][bldg][eu].keys():
@@ -7553,8 +7802,17 @@ class Engine(object):
                         # not to buildings that were constructed after the starting year in the
                         # model time horizon (classified as 'new' in Scout) but before the starting
                         # year of the code provision. Set inapplicable result for base/eff case.
+                        non_ht_stk_trk = (
+                            getattr(self, "_cdbps_non_ht_stk_conv", None)
+                            if (var == "stock" and "Heating" not in eu and meas_id is not None)
+                            else None)
+                        stk_conv_prev = (
+                            non_ht_stk_trk.setdefault((meas_id, reg, bldg, eu, fossil_fuel), {})
+                            if non_ht_stk_trk is not None else None)
                         if prior_yr_rmv:
-                            na_eff = brk_dat_eff[reg][bldg][eu][fossil_fuel][prior_yr_rmv]
+                            na_eff = max(0, (
+                                brk_dat_eff[reg][bldg][eu][fossil_fuel][prior_yr_rmv] -
+                                (stk_conv_prev.get(prior_yr_rmv, 0) if stk_conv_prev else 0)))
                         else:
                             na_eff = 0
                         # Set portion of segment that the policy applies to; when end_yr_cap is set
@@ -7565,7 +7823,12 @@ class Engine(object):
                         for yr in apply_yrs:
                             cap_yr = (end_yr_cap if (end_yr_cap and int(yr) > int(end_yr_cap))
                                       else yr)
-                            ref_eff = min(eff_by_yr[yr], eff_by_yr[cap_yr])
+                            eff_yr = max(0, (
+                                eff_by_yr[yr] - (stk_conv_prev.get(yr, 0) if stk_conv_prev else 0)))
+                            eff_cap = max(0, (
+                                eff_by_yr[cap_yr] -
+                                (stk_conv_prev.get(cap_yr, 0) if stk_conv_prev else 0)))
+                            ref_eff = min(eff_yr, eff_cap)
                             elig_convert[yr] = (ref_eff - na_eff) if na_eff < ref_eff else 0
                         # Pull number of converted fossil units (units that would have otherwise
                         # remained with the fossil fuel in the efficient case) and converted energy/
@@ -7583,14 +7846,21 @@ class Engine(object):
                         # Ensure that converted fossil fuel energy never exceeds fossil fuel
                         # available to be converted in the baseline case in each year
                         for yr in convert_fossil.keys():
-                            if convert_fossil[yr] > brk_dat_base[reg][bldg][eu][fossil_fuel][yr]:
-                                convert_fossil[yr] = brk_dat_base[reg][bldg][eu][fossil_fuel][yr]
+                            avail_base = max(0, (
+                                brk_dat_base[reg][bldg][eu][fossil_fuel][yr] -
+                                (stk_conv_prev.get(yr, 0) if stk_conv_prev else 0)))
+                            if convert_fossil[yr] > avail_base:
+                                convert_fossil[yr] = avail_base
+                        if stk_conv_prev is not None:
+                            for yr in [a_y for a_y in apply_yrs if a_y in focus_yrs]:
+                                stk_conv_prev[yr] = stk_conv_prev.get(yr, 0) + convert_fossil[yr]
                         # If applicable, reflect effect of codes/BPS conversions on electric
                         # equipment conversion shares after competition
                         if var == "stock" and self.handyvars.conversion_fracs and \
+                            not meas_is_wood_or_hp and \
                             adopt_scheme == "Max adoption potential" and any([
                                 x in self.handyvars.out_break_enduses[eu]
-                                for x in self.handyvars.conversion_eus]):
+                                for x in self.handyvars.conversion_eus + ["unspecified"]]):
                             for yr in apply_yrs:
                                 # Set end use and fuel type
                                 eu_in = self.handyvars.out_break_enduses[eu]
@@ -7600,13 +7870,19 @@ class Engine(object):
                                     if "secondary heating" in eu_in:
                                         eu_in = "heating"
                                     elif any([x in eu_in for x in ["other", "unspecified"]]):
-                                        eu_in = [x for x in eu_in if x in meas_eus][0]
+                                        eu_matches = [x for x in eu_in if x in meas_eus]
+                                        if not eu_matches:
+                                            continue
+                                        eu_in = ("other" if eu_matches[0] == "unspecified"
+                                                 else eu_matches[0])
                                     else:
                                         raise ValueError("Unable to determine end use to assign "
                                                          "conversions, given multiple candidates: "
                                                          + str(eu_in))
                                 else:
-                                    eu_in = eu_in[0]
+                                    eu_in = "other" if eu_in[0] == "unspecified" else eu_in[0]
+                                if eu_in not in self.handyvars.conversion_eus:
+                                    continue
                                 # Fuel types in conversion factors are consistent with those
                                 # in code/BPS output breakouts, but are reported in lower case
                                 ft_out = fossil_fuel.lower()
@@ -8161,53 +8437,129 @@ class Engine(object):
             any([x in self.handyvars.out_break_czones[reg] for x in m.climate_zone]) and
             any([x in self.handyvars.out_break_bldgtypes[bldg] for x in m.bldg_type]) and
             vint in m.structure_type)]
+        all_elec_fs_meas = [m for m in self.measures if (
+            m.fuel_switch_to == "electricity" and
+            any([x in self.handyvars.out_break_czones[reg] for x in m.climate_zone]) and
+            any([x in self.handyvars.out_break_bldgtypes[bldg] for x in m.bldg_type]) and
+            vint in m.structure_type)]
         # If no relevant measure benchmarks were discovered, throw an error to prevent
         # further processing of this function (handled in the code block the function is called
         # within)
-        if len(unit_elec_meas_reg_bldg) == 0:
+        if len(unit_elec_meas_reg_bldg) == 0 and len(all_elec_fs_meas) == 0:
             raise ValueError
-        # Loop through applicable measures and add to stock/energy/carbon/ecost data; break out the
-        # data by end use and year for later processing
-        for m in unit_elec_meas_reg_bldg:
-            # Shorthand for original min. electric efficiency FS measure breakout data. Use the
-            # uncompeted data for the measure for the calculations to avoid potential case where
-            # measure was competed out and values are zeros.
+
+        def _accum_meas_eu(m, eu_filter=None, adjust_backup=False):
             brk_dat = m.markets[adopt_scheme]["uncompeted"]["mseg_out_break"]
-            # Loop through and pull data for all metrics
+            first_yr = self.handyvars.aeo_years[0]
+            # For dual-fuel (Pt. FS) fallback measures, compute the electric load share
+            # (1 - backup_fuel_fraction) by end use and year so unit HP efficiency is unskewed
+            elec_load_share = {}
+            if adjust_backup and getattr(m, "backup_fuel_fraction", None):
+                for eu in brk_dat["energy"]["baseline"][reg][bldg].keys():
+                    if eu_filter is not None and eu not in eu_filter:
+                        continue
+                    e_base = brk_dat["energy"]["baseline"][reg][bldg][eu]
+                    e_eff = brk_dat["energy"]["efficient"][reg][bldg][eu]
+                    s_base = brk_dat["stock"]["baseline"][reg][bldg][eu]
+                    s_eff = brk_dat["stock"]["efficient"][reg][bldg][eu]
+                    if first_yr in e_base.keys() or "Electric" not in s_eff.keys() or \
+                            first_yr not in s_eff["Electric"].keys():
+                        continue
+                    nelec_f = [
+                        f for f in e_base.keys()
+                        if f != "Electric" and first_yr in e_base[f].keys()]
+                    elec_load_share[eu] = {}
+                    for yr in apply_yrs:
+                        sm = s_eff["Electric"][yr]
+                        sb = sum(s_base[f][yr] for f in nelec_f if yr in s_base.get(f, {}))
+                        eb = sum(e_base[f][yr] for f in nelec_f)
+                        ec = sum(
+                            max(0.0, e_base[f][yr] - e_eff.get(f, {}).get(yr, 0))
+                            for f in nelec_f)
+                        if sm != 0 and sb != 0 and eb != 0:
+                            elec_load_share[eu][yr] = (ec / sm) / (eb / sb)
+                        else:
+                            elec_load_share[eu][yr] = 1.0
+
             for met in metrics:
-                # Loop through applicable efficient-case end uses for current data
                 for eu in brk_dat[met]["baseline"][reg][bldg].keys():
-                    # Initialize end use-level information if not already present
+                    if eu_filter is not None and eu not in eu_filter:
+                        continue
                     if eu not in rel_elec_eff_init["electric"][met].keys():
                         rel_elec_eff_init["electric"][met][eu], \
                             rel_elec_eff_init["fossil"][met][eu] = (
                                 {yr: 0 for yr in self.handyvars.aeo_years} for n in range(2))
-                    # Further restrict shorthand data to the end use level and separate by
-                    # baseline and efficient cases
                     brk_dat_eu_base, brk_dat_eu_eff = [
-                        brk_dat[met][x][reg][bldg][eu] for x in [
-                            "baseline", "efficient"]]
-                    # If there are no fuel breakouts in the data, continue to next end use
-                    if self.handyvars.aeo_years[0] in brk_dat_eu_base.keys():
+                        brk_dat[met][x][reg][bldg][eu] for x in ["baseline", "efficient"]]
+                    if first_yr in brk_dat_eu_base.keys():
                         continue
-                    else:
-                        # Set electric and non-electric keys
-                        elec_key = "Electric"
-                        nelec_keys = [x for x in brk_dat_eu_base.keys() if x != elec_key]
-                        # Ensure that terminal projection year keys have been reached before
-                        # adding data
-                        if "Electric" in brk_dat_eu_eff.keys() and \
-                                self.handyvars.aeo_years[0] in brk_dat_eu_eff["Electric"].keys():
-                            # Add to electric performance data
-                            rel_elec_eff_init["electric"][met][eu] = {
-                                yr: rel_elec_eff_init["electric"][met][eu][yr] +
-                                brk_dat_eu_eff["Electric"][yr] for yr in apply_yrs}
-                            # Add to fossil performance data
+                    elec_key = "Electric"
+                    nelec_keys = [x for x in brk_dat_eu_base.keys() if x != elec_key]
+                    if elec_key in brk_dat_eu_eff.keys() and \
+                            first_yr in brk_dat_eu_eff[elec_key].keys():
+                        shares_eu = elec_load_share.get(eu)
+                        for yr in apply_yrs:
+                            sh = shares_eu.get(yr, 1.0) if shares_eu is not None else 1.0
+                            if shares_eu is not None and sh <= 0:
+                                continue
+                            elec_val = brk_dat_eu_eff[elec_key][yr]
+                            if shares_eu is not None and met in [
+                                    "energy", "carbon", "energy cost"]:
+                                elec_val = elec_val / sh
+                            rel_elec_eff_init["electric"][met][eu][yr] += elec_val
                             for fuel in nelec_keys:
-                                if self.handyvars.aeo_years[0] in brk_dat_eu_base[fuel].keys():
-                                    rel_elec_eff_init["fossil"][met][eu] = {
-                                        yr: rel_elec_eff_init["fossil"][met][eu][yr] +
-                                        brk_dat_eu_base[fuel][yr] for yr in apply_yrs}
+                                if first_yr in brk_dat_eu_base[fuel].keys():
+                                    rel_elec_eff_init["fossil"][met][eu][yr] += \
+                                        brk_dat_eu_base[fuel][yr]
+
+        # Loop through primary minimum-efficiency benchmark measures first
+        for m in unit_elec_meas_reg_bldg:
+            _accum_meas_eu(m, eu_filter=None, adjust_backup=True)
+
+        # For any end use lacking minimum-efficiency electric benchmarks (e.g., dual-fuel-only
+        # sensitivity scenarios), fall back to active electric fuel-switching measures for that
+        # end use, preferring standalone ESTAR measures when available
+        first_yr = self.handyvars.aeo_years[0]
+        candidate_eus = set()
+        for m in all_elec_fs_meas:
+            stk_base = m.markets[adopt_scheme]["uncompeted"][
+                "mseg_out_break"]["stock"]["baseline"][reg][bldg]
+            stk_eff = m.markets[adopt_scheme]["uncompeted"][
+                "mseg_out_break"]["stock"]["efficient"][reg][bldg]
+            for eu in stk_base.keys():
+                if first_yr in stk_base[eu].keys():
+                    continue
+                if "Electric" in stk_eff[eu].keys() and \
+                        first_yr in stk_eff[eu]["Electric"].keys() and \
+                        any(stk_eff[eu]["Electric"][yr] > 0 for yr in apply_yrs):
+                    candidate_eus.add(eu)
+
+        missing_eus = {
+            eu for eu in candidate_eus
+            if eu not in rel_elec_eff_init["electric"]["stock"] or
+            all(rel_elec_eff_init["electric"]["stock"][eu][yr] == 0 for yr in apply_yrs)}
+
+        for eu in sorted(missing_eus):
+            eu_meas = [
+                m for m in all_elec_fs_meas
+                if "Electric" in m.markets[adopt_scheme]["uncompeted"][
+                    "mseg_out_break"]["stock"]["efficient"][reg][bldg].get(eu, {}) and
+                first_yr in m.markets[adopt_scheme]["uncompeted"][
+                    "mseg_out_break"]["stock"]["efficient"][reg][bldg][eu]["Electric"] and
+                any(m.markets[adopt_scheme]["uncompeted"][
+                    "mseg_out_break"]["stock"]["efficient"][reg][bldg][eu]["Electric"][yr] > 0
+                    for yr in apply_yrs)]
+            standalone_estar = [
+                m for m in eu_meas
+                if not getattr(m, "contributing_ECMs", None) and "ESTAR" in m.name]
+            standalone_any = [
+                m for m in eu_meas if not getattr(m, "contributing_ECMs", None)]
+            chosen = (
+                standalone_estar if standalone_estar else
+                (standalone_any if standalone_any else eu_meas))
+            for m in chosen:
+                _accum_meas_eu(m, eu_filter={eu}, adjust_backup=True)
+
         return rel_elec_eff_init
 
     def sum_energy_and_cost_data(
@@ -8230,17 +8582,27 @@ class Engine(object):
             vintages of the code/BPS policy, in applicable years for policy.
         """
 
-        # Initialize energy sums for base and efficient cases
+        # Initialize whole-segment energy sums (used for EUI/energy reduction compliance checks)
+        # and, when capital cost breakouts are active, energy and capital cost sums restricted to
+        # non-reference-case measures with positive energy savings (used for inc_capcost)
+        aeo_years = self.handyvars.aeo_years
+        has_capcost = "capital cost" in self.handyvars.brk_vars
+        brk_vars_to_sum = ["energy", "capital cost"] if has_capcost else ["energy"]
         energy_capcost_sums = {
-            brk_var: {
-                case: {yr: 0 for yr in self.handyvars.aeo_years} for
-                case in ["baseline", "efficient"]}
-            for brk_var in [x for x in ["energy", "capital cost"] if x in self.handyvars.brk_vars]}
+            "energy": {
+                case: {yr: 0 for yr in aeo_years} for case in ["baseline", "efficient"]}
+        }
+        if has_capcost:
+            energy_capcost_sums["capital cost"] = {
+                case: {yr: 0 for yr in aeo_years} for case in ["baseline", "efficient"]}
+            energy_capcost_sums["inc_capcost_energy"] = {
+                case: {yr: 0 for yr in aeo_years} for case in ["baseline", "efficient"]}
 
-        # Input measure set to sum (exclusive of any code/BPS measures that have been added on top
-        # of the input measure set). Ensure measures apply to current region, building type, and
-        # building vintage being processed
+        # Input measure set to sum (exclusive of data center measures and any code/BPS measures
+        # added on top of the input measure set). Ensure measures apply to current region,
+        # building type, and building vintage being processed
         start_meas_to_sum = [m_s for m_s in self.measures if (
+            "Data Centers" not in m_s.name and
             any([x in self.handyvars.out_break_czones[reg] for x in m_s.climate_zone]) and
             any([x in self.handyvars.out_break_bldgtypes[bldg] for x in m_s.bldg_type]) and
             vint in m_s.structure_type)]
@@ -8251,17 +8613,22 @@ class Engine(object):
         # These onsite policies will have already been reflected.
         meas_to_sum = start_meas_to_sum + code_bps_meas_to_sum
 
-        # Loop through all measures (including previously-assessed code/BPS policies) and sum energy
-        # across given regions, building types/vintages of focus for the current code/BPS policy
+        # Loop through all measures (including previously-assessed code/BPS policies), sum per
+        # measure first across end uses/fuels, accumulate whole-segment energy across all measures,
+        # and accumulate inc_capcost terms only for non-Ref. Case measures with positive savings
         for m in meas_to_sum:
-            for brk_var in energy_capcost_sums.keys():
-                # Shorthand for measure energy breakout data; handle code/BPS measure data, which
-                # won't be broken out by 'uncompeted' and 'competed' keys (Codes_BPS_Measure object)
+            m_sums = {
+                brk_var: {
+                    case: {yr: 0 for yr in aeo_years} for case in ["baseline", "efficient"]}
+                for brk_var in brk_vars_to_sum}
+            for brk_var in brk_vars_to_sum:
+                # Shorthand for measure breakout data; handle code/BPS measure data, which won't
+                # be broken out by 'uncompeted' and 'competed' keys (Codes_BPS_Measure object)
                 try:
                     brk_dat = m.markets[adopt_scheme]["competed"]["mseg_out_break"][brk_var]
                 except KeyError:
                     brk_dat = m.markets[adopt_scheme]["mseg_out_break"][brk_var]
-                # Loop through baseline and efficient energy cases
+                # Loop through baseline and efficient cases
                 for out in ["baseline", "efficient"]:
                     # Loop through end uses
                     for eu in brk_dat[out][reg][bldg].keys():
@@ -8269,42 +8636,40 @@ class Engine(object):
                         brk_dat_eu = brk_dat[out][reg][bldg][eu]
                         # Check if year keys have been reached (no further fuel type breakout for
                         # end use); if so, proceed with sum
-                        if self.handyvars.aeo_years[0] in brk_dat_eu.keys():
-                            # Find any new energy use data that the code/BPS does not apply to b/c
-                            # it was incurred before it went into effect
-                            if prior_yr_rmv:
-                                energy_capcost_na = brk_dat_eu[prior_yr_rmv]
-                            else:
-                                energy_capcost_na = 0
-                            # Add in energy use or cap cost data, less inapplicable energy or cost
-                            energy_capcost_sums[brk_var][out] = {
-                                yr: energy_capcost_sums[brk_var][out][yr] + (
-                                    brk_dat_eu[yr] - energy_capcost_na)
-                                if energy_capcost_na < brk_dat_eu[yr] else
-                                energy_capcost_sums[brk_var][out][yr] for
-                                yr in self.handyvars.aeo_years}
+                        if aeo_years[0] in brk_dat_eu.keys():
+                            # Find any new energy/cost data that the code/BPS does not apply to
+                            # b/c it was incurred before it went into effect
+                            energy_capcost_na = brk_dat_eu[prior_yr_rmv] if prior_yr_rmv else 0
+                            for yr in aeo_years:
+                                if energy_capcost_na < brk_dat_eu[yr]:
+                                    m_sums[brk_var][out][yr] += (
+                                        brk_dat_eu[yr] - energy_capcost_na)
                         # Otherwise loop through assumed further fuel type breakouts and sum across
                         else:
                             for fuel in brk_dat_eu.keys():
-                                # Handle cases where energy data are broken out by fuel but null
+                                # Handle cases where data are broken out by fuel but null
                                 try:
-                                    # Find any new energy use data that the code/BPS does not apply
-                                    # to b/c it was incurred before it went into effect
-                                    if prior_yr_rmv:
-                                        energy_capcost_na = brk_dat_eu[fuel][prior_yr_rmv]
-                                    else:
-                                        energy_capcost_na = 0
-                                    add_energy_capcost = {
-                                        yr: (brk_dat_eu[fuel][yr] - energy_capcost_na)
-                                        if energy_capcost_na < brk_dat_eu[fuel][yr] else 0 for
-                                        yr in self.handyvars.aeo_years}
+                                    energy_capcost_na = (
+                                        brk_dat_eu[fuel][prior_yr_rmv] if prior_yr_rmv else 0)
+                                    for yr in aeo_years:
+                                        if energy_capcost_na < brk_dat_eu[fuel][yr]:
+                                            m_sums[brk_var][out][yr] += (
+                                                brk_dat_eu[fuel][yr] - energy_capcost_na)
                                 except KeyError:
-                                    add_energy_capcost = {yr: 0 for yr in self.handyvars.aeo_years}
+                                    continue
 
-                                # Add in energy use data, less inapplicable energy
-                                energy_capcost_sums[brk_var][out] = {
-                                    yr: energy_capcost_sums[brk_var][out][yr] +
-                                    add_energy_capcost[yr] for yr in self.handyvars.aeo_years}
+            for out in ["baseline", "efficient"]:
+                for yr in aeo_years:
+                    energy_capcost_sums["energy"][out][yr] += m_sums["energy"][out][yr]
+
+            if has_capcost and not getattr(m, "ref_case_flag", False):
+                for yr in aeo_years:
+                    if m_sums["energy"]["baseline"][yr] > m_sums["energy"]["efficient"][yr]:
+                        for out in ["baseline", "efficient"]:
+                            energy_capcost_sums["inc_capcost_energy"][out][yr] += (
+                                m_sums["energy"][out][yr])
+                            energy_capcost_sums["capital cost"][out][yr] += (
+                                m_sums["capital cost"][out][yr])
 
         return energy_capcost_sums
 
@@ -8345,25 +8710,39 @@ class Engine(object):
                     msegs_reg_bldg = msegs[rg][bd]
                     # Set total square footage (should be available for all building types)
                     mseg_sf_bldg_tot = msegs_reg_bldg["total square footage"]
-                    # Set new square footage (only directly available for commercial building types)
+                    # Pull annual new and total building stock/floor space series to compute
+                    # cumulative new-construction shares consistent with ecm_prep.py
                     try:
-                        mseg_sf_bldg_new = msegs_reg_bldg["new square footage"]
+                        annual_new = msegs_reg_bldg["new square footage"]
+                        tot_stock = mseg_sf_bldg_tot
                     except KeyError:
                         # Handle residential case where new square footage data are not directly
                         # available, but new vs. total homes data are available
                         try:
-                            # Fraction of new homes
-                            new_home_frac = {yr: (msegs_reg_bldg["new homes"][yr] /
-                                                  msegs_reg_bldg["total homes"][yr])
-                                             for yr in self.handyvars.aeo_years}
-                            # Assume new square footage is total times fraction of new homes
-                            mseg_sf_bldg_new = {yr: mseg_sf_bldg_tot[yr] * new_home_frac[yr]
-                                                for yr in self.handyvars.aeo_years}
+                            annual_new = msegs_reg_bldg["new homes"]
+                            tot_stock = msegs_reg_bldg["total homes"]
                         except KeyError:
                             raise ValueError("Unexpected structured in square footage data "
                                              "for building type " + bd)
-                    # Existing square footage is total minus new
-                    mseg_sf_bldg_exist = {yr: mseg_sf_bldg_tot[yr] - mseg_sf_bldg_new[yr]
+                    cum_new = {}
+                    new_frac = {}
+                    for yr in self.handyvars.aeo_years:
+                        if yr == self.handyvars.aeo_years[0]:
+                            cum_new[yr] = annual_new[yr]
+                        else:
+                            try:
+                                cum_new[yr] = annual_new[yr] + cum_new[str(int(yr) - 1)]
+                            except KeyError:
+                                cum_new[yr] = annual_new[yr]
+                        if tot_stock[yr] == 0:
+                            new_frac[yr] = 0
+                        elif cum_new[yr] <= tot_stock[yr]:
+                            new_frac[yr] = cum_new[yr] / tot_stock[yr]
+                        else:
+                            new_frac[yr] = 1
+                    mseg_sf_bldg_new = {yr: mseg_sf_bldg_tot[yr] * new_frac[yr]
+                                        for yr in self.handyvars.aeo_years}
+                    mseg_sf_bldg_exist = {yr: mseg_sf_bldg_tot[yr] * (1 - new_frac[yr])
                                           for yr in self.handyvars.aeo_years}
                     # Add to master square footage dict
                     sf_reg_bldg = {yr: ((sf_reg_bldg[yr] + mseg_sf_bldg_new[yr]) if

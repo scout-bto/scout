@@ -29237,7 +29237,7 @@ class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
             "CA": {
                 "large office": {
                     "total square footage": {"2009": 100, "2010": 100},
-                    "new square footage": {"2009": 10, "2010": 10}
+                    "new square footage": {"2009": 10, "2010": 0}
                 }
 
             }
@@ -29369,6 +29369,146 @@ class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
             self.dict_check(exp["save"], m.savings[sch]["stock"]["cost savings"])
             for case in ["baseline", "efficient", "savings"]:
                 self.dict_check(exp["brk"][case], mkts["mseg_out_break"]["capital cost"][case])
+
+    def test_code_bps_stacked_policies(self):
+        """Test stacked state level-up and distinct local code/BPS policies without over-netting.
+
+        1) Staged/level-up state policies: stacking a lower/partial tier (codes: 20% onsite, 60%
+           stretch at 0.5 apply_frac; BPS: 10% onsite, 60% EUI at 0.5 apply_frac) beneath the full
+           statewide target tier (codes: 50% onsite, 75% stretch at 1.0 apply_frac; BPS: 20%
+           onsite, 75% EUI at 1.0 apply_frac) must yield the exact same adjusted measure energy,
+           code/BPS energy, and incremental capital cost totals as running the full statewide
+           target tier alone (netting out Tier 1 once without residual under-counting).
+        2) Distinct local ordinances: two non-overlapping local policies in the same state
+           (apply_frac 0.3 + 0.2 = 0.5) must sum to the exact impact of a single 0.5 policy across
+           both onsite electrification (including recorded conversion_fracs stock shares) and EUI
+           energy reductions rather than compounding multiplicatively on the residual (0.3 + 0.2 *
+           0.7 = 0.44).
+        """
+
+        sch = self.test_adopt_scheme_code_bps
+
+        def add_cap_cost(meas_list):
+            def scale(d, factor):
+                for k, v in d.items():
+                    if isinstance(v, dict):
+                        scale(v, factor)
+                    else:
+                        d[k] = v * factor
+
+            for m in meas_list:
+                for cmp_key in ["competed", "uncompeted"]:
+                    brk = m.markets[sch][cmp_key]["mseg_out_break"]
+                    brk["capital cost"] = copy.deepcopy(brk["energy cost"])
+                    scale(brk["capital cost"]["baseline"], 2)
+                    scale(brk["capital cost"]["efficient"], 7)
+                    scale(brk["capital cost"]["savings"], -3)
+
+        # Case 1: Partial/lower state or local tier leveled up to the full statewide target tier
+        hv_lvl = copy.copy(self.hv_code_bps)
+        hv_lvl.brk_vars = ["stock", "energy", "carbon", "energy cost", "capital cost"]
+        hv_lvl.codes = [
+            {"reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 20, "lag_reduce": 0,
+             "stretch_reduce": 60, "start_yr": 2009, "apply_frac": 0.5, "regu_type": "local",
+             "jurisdiction": "City A"},
+            {"reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 50, "lag_reduce": 0,
+             "stretch_reduce": 75, "start_yr": 2009, "apply_frac": 1.0, "regu_type": "state",
+             "jurisdiction": "CA"}]
+        hv_lvl.bps = [
+            {"reg": "CA", "bldg": "Commercial (Existing)", "onsite_reduce": 10,
+             "eui_pct_reduce": 60, "eui_bench_yr": 2009, "start_yr": 2010, "apply_frac": 0.5,
+             "regu_type": "state", "jurisdiction": "CA"},
+            {"reg": "CA", "bldg": "Commercial (Existing)", "onsite_reduce": 20,
+             "eui_pct_reduce": 75, "eui_bench_yr": 2009, "start_yr": 2010, "apply_frac": 1.0,
+             "regu_type": "state", "jurisdiction": "CA"}]
+
+        meas_lvl = copy.deepcopy(self.start_meas_pristine)
+        add_cap_cost(meas_lvl)
+        eng_lvl = run.Engine(hv_lvl, self.opts, meas_lvl,
+                             energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                             brkout="basic")
+        cdbps_lvl = eng_lvl.process_codes_bps(
+            self.opts, sch, self.sample_msegs_sf_data, hv_lvl, trim_yrs=False, code_comply_res=1,
+            code_comply_com=1, bps_comply_res=1, bps_comply_com=1, report_stk_units=False,
+            report_stk_costs=True)
+
+        for idx, exp in enumerate(self.start_meas_out):
+            self.dict_check(exp, eng_lvl.measures[idx].markets[sch]["competed"]["master_mseg"][
+                "energy"]["total"])
+        for idx, exp in enumerate(self.code_bps_meas_out):
+            self.dict_check(exp, cdbps_lvl[idx].markets[sch]["master_mseg"]["energy"]["total"])
+        self.dict_check({"baseline": {"2009": 17.5, "2010": 17.5},
+                         "efficient": {"2009": 30.625, "2010": 30.625}},
+                        cdbps_lvl[0].markets[sch]["master_mseg"]["cost"]["stock"]["total"])
+        self.dict_check({"baseline": {"2009": 0, "2010": 14.0},
+                         "efficient": {"2009": 0, "2010": 42.5}},
+                        cdbps_lvl[1].markets[sch]["master_mseg"]["cost"]["stock"]["total"])
+
+        # Case 2: Two distinct local ordinances (0.3 + 0.2) must match a single 0.5 policy and
+        # record exact cumulative stock conversions in conversion_fracs
+        hv_loc = copy.copy(self.hv_code_bps)
+        hv_loc.conversion_eus = ["heating"]
+        hv_loc.conversion_fracs = {
+            "total": {"CA": {"commercial": {"non-electric": {"heating": {
+                "new": {y: {"converted": 0.0, "all": 10.0} for y in ["2009", "2010"]},
+                "existing": {y: {"converted": 0.0, "all": 10.0} for y in ["2009", "2010"]}}}}}}}
+        hv_loc.codes = [
+            {"reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 100, "lag_reduce": 0,
+             "stretch_reduce": 75, "start_yr": 2009, "apply_frac": 0.3, "regu_type": "local",
+             "jurisdiction": "City A"},
+            {"reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 100, "lag_reduce": 0,
+             "stretch_reduce": 75, "start_yr": 2009, "apply_frac": 0.2, "regu_type": "local",
+             "jurisdiction": "City B"}]
+        hv_loc.bps = [
+            {"reg": "CA", "bldg": "Commercial (Existing)", "onsite_reduce": 40,
+             "eui_pct_reduce": 75, "eui_bench_yr": 2009, "start_yr": 2010, "apply_frac": 0.3,
+             "regu_type": "local", "jurisdiction": "City A"},
+            {"reg": "CA", "bldg": "Commercial (Existing)", "onsite_reduce": 40,
+             "eui_pct_reduce": 75, "eui_bench_yr": 2009, "start_yr": 2010, "apply_frac": 0.2,
+             "regu_type": "local", "jurisdiction": "City B"}]
+
+        meas_loc = copy.deepcopy(self.start_meas_pristine)
+        eng_loc = run.Engine(hv_loc, self.opts, meas_loc,
+                             energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                             brkout="basic")
+        cdbps_loc = eng_loc.process_codes_bps(
+            self.opts, sch, self.sample_msegs_sf_data, hv_loc, trim_yrs=False, code_comply_res=1,
+            code_comply_com=1, bps_comply_res=1, bps_comply_com=1, report_stk_units=False,
+            report_stk_costs=False)
+
+        # Single equivalent 0.5 reference run for direct comparison
+        hv_eq = copy.copy(self.hv_code_bps)
+        hv_eq.codes = [{
+            "reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 100, "lag_reduce": 0,
+            "stretch_reduce": 75, "start_yr": 2009, "apply_frac": 0.5, "regu_type": "local",
+            "jurisdiction": "Combined"}]
+        hv_eq.bps = [{
+            "reg": "CA", "bldg": "Commercial (Existing)", "onsite_reduce": 40,
+            "eui_pct_reduce": 75, "eui_bench_yr": 2009, "start_yr": 2010, "apply_frac": 0.5,
+            "regu_type": "local", "jurisdiction": "Combined"}]
+        meas_eq = copy.deepcopy(self.start_meas_pristine)
+        eng_eq = run.Engine(hv_eq, self.opts, meas_eq,
+                            energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                            brkout="basic")
+        cdbps_eq = eng_eq.process_codes_bps(
+            self.opts, sch, self.sample_msegs_sf_data, hv_eq, trim_yrs=False, code_comply_res=1,
+            code_comply_com=1, bps_comply_res=1, bps_comply_com=1, report_stk_units=False,
+            report_stk_costs=False)
+
+        for idx in range(len(meas_eq)):
+            self.dict_check(
+                eng_eq.measures[idx].markets[sch]["competed"]["master_mseg"]["energy"]["total"],
+                eng_loc.measures[idx].markets[sch]["competed"]["master_mseg"]["energy"]["total"])
+        for idx in range(len(cdbps_eq)):
+            self.dict_check(
+                cdbps_eq[idx].markets[sch]["master_mseg"]["energy"]["total"],
+                cdbps_loc[idx].markets[sch]["master_mseg"]["energy"]["total"])
+        # New furnace efficient stock = 5 -> 0.5 * 5 = 2.5 converted;
+        # Existing furnace efficient stock = 10 -> (0.3 + 0.2) * 0.4 * 10 = 2.0 converted in 2010
+        conv_ht = hv_loc.conversion_fracs["total"]["CA"]["commercial"]["non-electric"]["heating"]
+        self.assertAlmostEqual(conv_ht["new"]["2009"]["converted"], 2.5)
+        self.assertAlmostEqual(conv_ht["new"]["2010"]["converted"], 2.5)
+        self.assertAlmostEqual(conv_ht["existing"]["2010"]["converted"], 2.0)
 
 
 class StateImportTest(unittest.TestCase, CommonMethods):
@@ -29624,6 +29764,235 @@ class StateImportTest(unittest.TestCase, CommonMethods):
 class ExogDualFuelFixesTest(unittest.TestCase):
     """Tests for exogenous HP conversion rate and dual-fuel sensitivity fixes."""
 
+    def test_useful_vars_exog_rates_and_pt_fs_rel_elec_eff_fallback(self):
+        """UsefulVars stores exog_rates; Code/BPS skips exog heating & unskews Pt. FS HP COP."""
+        import types
+
+        opts = NullOpts().opts
+        hv_false = run.UsefulVars(
+            Constants.HANDYFILES, opts,
+            brk_vars=["stock", "energy", "carbon", "energy cost"],
+            brkout="basic", regions="AIA",
+            state_appl_regs=None, codes=None, bps=None, exog_rates=False)
+        hv_true = run.UsefulVars(
+            Constants.HANDYFILES, opts,
+            brk_vars=["stock", "energy", "carbon", "energy cost"],
+            brkout="basic", regions="AIA",
+            state_appl_regs=None, codes=None, bps=None, exog_rates=True)
+        self.assertFalse(hv_false.exog_rates)
+        self.assertTrue(hv_true.exog_rates)
+
+        # Configure a 2-year State Code/BPS scenario with exog_rates=True on heating:
+        # 1) Dual-fuel heating measure '(R) ESTAR HP Pt. FS (Gas Frn.)' (40% backup gas,
+        #    UEC_fossil=50, UEC_HP=15 -> true HP/fossil UEC ratio = 0.30, NOT 0.18 or 1.0)
+        # 2) Min-eff water heating measure (so unit_elec_meas_reg_bldg is non-empty, but lacks
+        #    heating!)
+        # 3) Wood stove measure (meas_is_wood_or_hp=True -> still subject to Code/BPS onsite
+        #    conversion using the fallback heating rel_elec_eff = 0.30)
+        years = ["2026", "2027"]
+        hv = types.SimpleNamespace(
+            aeo_years=years,
+            adopt_schemes=["Max adoption potential"],
+            brk_vars=["stock", "energy"],
+            brk_mast_map={"stock": "stock", "energy": "energy"},
+            cost_convert={"stock": 1, "energy": 1, "carbon": 1},
+            out_break_czones={"CA": ["CA"]},
+            out_break_bldgtypes={
+                "Single Family/Manufactured Homes (New)": ["new", "single family home"]},
+            out_break_enduses={
+                "Heating (Equip.)": ["heating"], "Water Heating": ["water heating"]},
+            out_break_eus_w_fsplits=["Heating (Equip.)", "Water Heating"],
+            out_break_fuels={
+                "Electric": ["electricity"],
+                "Non-Electric": ["natural gas", "other fuel"]},
+            conversion_fracs=None,
+            conversion_eus=[],
+            exog_rates=True,
+            codes=[{
+                "reg": "CA", "bldg": "Single Family/Manufactured Homes (New)",
+                "onsite_reduce": 100.0, "lag_reduce": 0, "stretch_reduce": 0,
+                "start_yr": 2027, "end_yr": None, "apply_frac": 1.0,
+                "regu_type": "state", "jurisdiction": "CA"}],
+            bps=[],
+        )
+        z = {y: 0.0 for y in years}
+
+        def _brk(ht_el_s, ht_fos_s, ht_el_e, ht_fos_e, wh_el_s=z, wh_fos_s=z,
+                 wh_el_e=z, wh_fos_e=z):
+            def _eu_map(he, hf, we, wf):
+                return {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(he), "Non-Electric": dict(hf)},
+                    "Water Heating": {"Electric": dict(we), "Non-Electric": dict(wf)}}}}
+            return {
+                "stock": {
+                    "baseline": _eu_map(z, ht_fos_s, z, wh_fos_s),
+                    "efficient": _eu_map(ht_el_s, z, wh_el_s, z)},
+                "energy": {
+                    "baseline": _eu_map(z, ht_fos_e, z, wh_fos_e),
+                    "efficient": _eu_map(ht_el_e, ht_fos_e, wh_el_e, z),
+                    "savings": _eu_map(z, z, z, z)},
+            }
+
+        # Pt. FS heating measure: 10 units, baseline gas = 500, backup gas = 200 (40%),
+        # electric HP = 10 * 15 * 0.6 = 90
+        pt_s = {"2026": 10.0, "2027": 20.0}
+        pt_base_e = {"2026": 500.0, "2027": 1000.0}
+        pt_bkup_e = {"2026": 200.0, "2027": 400.0}
+        pt_hp_e = {"2026": 90.0, "2027": 180.0}
+        pt_brk = {
+            "stock": {
+                "baseline": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(pt_s)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}},
+                "efficient": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(pt_s), "Non-Electric": dict(z)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}}},
+            "energy": {
+                "baseline": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(pt_base_e)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}},
+                "efficient": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {
+                        "Electric": dict(pt_hp_e), "Non-Electric": dict(pt_bkup_e)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}},
+                "savings": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(z)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}}},
+        }
+        meas_pt_fs = types.SimpleNamespace(
+            name="(R) ESTAR HP Pt. FS (Gas Frn.)",
+            climate_zone=["CA"],
+            bldg_type=["single family home"],
+            structure_type=["new"],
+            fuel_type={"primary": ["natural gas"]},
+            end_use={"primary": ["heating"]},
+            technology={"primary": ["furnace (NG)"]},
+            fuel_switch_to="electricity",
+            min_eff_elec_flag=None,
+            backup_fuel_fraction=True,
+            usr_opts={"exog_hp_end_uses": ["heating"]},
+            markets={"Max adoption potential": {
+                "uncompeted": {"mseg_out_break": copy.deepcopy(pt_brk)},
+                "competed": {
+                    "mseg_out_break": copy.deepcopy(pt_brk),
+                    "master_mseg": {
+                        "stock": {"total": {"all": dict(pt_s), "measure": dict(pt_s)}},
+                        "energy": {"total": {
+                            "baseline": dict(pt_base_e),
+                            "efficient": {y: pt_hp_e[y] + pt_bkup_e[y] for y in years}}}}}}},
+            savings={"Max adoption potential": {
+                "competed": {"energy": {"savings": dict(z)}}}},
+        )
+
+        # Min-eff water heating FS measure (present in unit_elec_meas_reg_bldg, no heating data)
+        wh_s = {"2026": 5.0, "2027": 5.0}
+        wh_base_e = {"2026": 100.0, "2027": 100.0}
+        wh_hp_e = {"2026": 25.0, "2027": 25.0}
+        wh_brk = _brk(z, z, z, z, wh_s, wh_s, wh_hp_e, wh_base_e)
+        meas_wh_min = types.SimpleNamespace(
+            name="(R) Min. Eff. HPWH FS",
+            climate_zone=["CA"],
+            bldg_type=["single family home"],
+            structure_type=["new"],
+            fuel_type={"primary": ["natural gas"]},
+            end_use={"primary": ["water heating"]},
+            technology={"primary": ["storage water heater (NG)"]},
+            fuel_switch_to="electricity",
+            min_eff_elec_flag=True,
+            backup_fuel_fraction=None,
+            markets={"Max adoption potential": {
+                "uncompeted": {"mseg_out_break": copy.deepcopy(wh_brk)},
+                "competed": {
+                    "mseg_out_break": copy.deepcopy(wh_brk),
+                    "master_mseg": {
+                        "stock": {"total": {"all": dict(wh_s), "measure": dict(wh_s)}},
+                        "energy": {"total": {
+                            "baseline": dict(wh_base_e), "efficient": dict(wh_hp_e)}}}}}},
+            savings={"Max adoption potential": {
+                "competed": {"energy": {"savings": dict(z)}}}},
+        )
+
+        # Wood stove measure (grows from 10 units / 100 energy in 2026 to 20 units / 200 in 2027;
+        # the +100 new 2027 wood energy should convert at rel_elec_eff = 0.30 -> +30 electric!)
+        wd_s = {"2026": 10.0, "2027": 20.0}
+        wd_e = {"2026": 100.0, "2027": 200.0}
+        wd_brk = {
+            "stock": {
+                "baseline": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(wd_s)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}},
+                "efficient": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(wd_s)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}}},
+            "energy": {
+                "baseline": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(wd_e)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}},
+                "efficient": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(wd_e)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}},
+                "savings": {"CA": {"Single Family/Manufactured Homes (New)": {
+                    "Heating (Equip.)": {"Electric": dict(z), "Non-Electric": dict(z)},
+                    "Water Heating": {"Electric": dict(z), "Non-Electric": dict(z)}}}}},
+        }
+        meas_wood = types.SimpleNamespace(
+            name="(R) Ref. Case Wood Stove",
+            climate_zone=["CA"],
+            bldg_type=["single family home"],
+            structure_type=["new"],
+            fuel_type={"primary": ["other fuel"]},
+            end_use={"primary": ["heating"]},
+            technology={"primary": ["stove (wood)"]},
+            fuel_switch_to=None,
+            min_eff_elec_flag=None,
+            backup_fuel_fraction=None,
+            markets={"Max adoption potential": {
+                "uncompeted": {"mseg_out_break": copy.deepcopy(wd_brk)},
+                "competed": {
+                    "mseg_out_break": copy.deepcopy(wd_brk),
+                    "master_mseg": {
+                        "stock": {"total": {"all": dict(wd_s), "measure": dict(wd_s)}},
+                        "energy": {"total": {"baseline": dict(wd_e), "efficient": dict(wd_e)}}}}}},
+            savings={"Max adoption potential": {
+                "competed": {"energy": {"savings": dict(z)}}}},
+        )
+
+        eng = run.Engine.__new__(run.Engine)
+        eng.handyvars = hv
+        eng.measures = [meas_pt_fs, meas_wh_min, meas_wood]
+        opts_exog = types.SimpleNamespace(
+            verbose=False, exog_hp_rates=["bss-agg_elec", "none", "heating"])
+        cdbps_list = eng.process_codes_bps(
+            opts_exog, "Max adoption potential", {}, hv, False,
+            1.0, 1.0, 1.0, 1.0, True, False)
+
+        # Pt. FS backup gas must remain untouched (400.0 in 2027, NOT double-electrified)
+        pt_fos_eff = (meas_pt_fs.markets["Max adoption potential"]["competed"]["mseg_out_break"]
+                      ["energy"]["efficient"]["CA"]["Single Family/Manufactured Homes (New)"]
+                      ["Heating (Equip.)"]["Non-Electric"]["2027"])
+        self.assertAlmostEqual(pt_fos_eff, 400.0)
+        # Also verify when exog_hp_end_uses is omitted (e.g., agg_elec_hdc), exog_eus defaults
+        # to all 5 conversion end uses rather than None
+        meas_pt_fs_all = copy.deepcopy(meas_pt_fs)
+        meas_pt_fs_all.usr_opts = {}
+        eng_all = run.Engine.__new__(run.Engine)
+        eng_all.handyvars = copy.deepcopy(hv)
+        eng_all.measures = [meas_pt_fs_all, copy.deepcopy(meas_wh_min)]
+        eng_all.process_codes_bps(
+            opts_exog, "Max adoption potential", {}, eng_all.handyvars, False,
+            1.0, 1.0, 1.0, 1.0, True, False)
+        self.assertAlmostEqual(
+            meas_pt_fs_all.markets["Max adoption potential"]["competed"]["mseg_out_break"]
+            ["energy"]["efficient"]["CA"]["Single Family/Manufactured Homes (New)"]
+            ["Heating (Equip.)"]["Non-Electric"]["2027"],
+            400.0)
+
+        # Wood stove's +100 new 2027 energy IS converted by Code/BPS at true HP ratio 0.30 -> +30.0
+        cdbps_ht_el = (cdbps_list[0].markets["Max adoption potential"]["mseg_out_break"]
+                       ["energy"]["efficient"]["CA"]["Single Family/Manufactured Homes (New)"]
+                       ["Heating (Equip.)"]["Electric"]["2027"])
+        self.assertAlmostEqual(cdbps_ht_el, 30.0)
+
     def test_finalize_conv_fracs_clamps_to_unity(self):
         """finalize_conv_fracs clamps converted/all ratios exceeding 1.0 to 1.0."""
         import types
@@ -29867,6 +30236,176 @@ class ExogDualFuelFixesTest(unittest.TestCase):
               ["contributing mseg keys and values"][cac_key]["energy"]["total"]["baseline"]["2027"])
         self.assertGreater(e1, 50.0)
         self.assertAlmostEqual(e1 + e2, 100.0)
+
+    def test_sf_norm_cumulative_new_and_unspecified_bps_exclusion(self):
+        """sf_norm accumulates annual new construction and BPS excludes unspecified msegs."""
+        import types
+
+        years = ["2026", "2027", "2028"]
+        hv = types.SimpleNamespace(
+            aeo_years=years,
+            adopt_schemes=["Max adoption potential"],
+            brk_vars=["stock", "energy"],
+            brk_mast_map={"stock": "stock", "energy": "energy"},
+            cost_convert={"stock": 1.0, "energy": 1.0, "carbon": 1.0},
+            res_bldg_types=["single family home"],
+            com_bldg_types=["large office", "other", "unspecified"],
+            out_break_czones={"CA": ["CA"]},
+            out_break_bldgtypes={
+                "Commercial (Existing)": ["existing", "large office", "other", "unspecified"],
+                "Single Family/Manufactured Homes (Existing)": ["existing", "single family home"]},
+            out_break_enduses={"Other": ["other", "unspecified"]},
+            out_break_eus_w_fsplits=["Other"],
+            out_break_fuels={
+                "Electric": ["electricity"],
+                "Natural Gas": ["natural gas"]},
+            conversion_fracs=None,
+            conversion_eus=["other"],
+            bps=[{
+                "reg": "CA", "bldg": "Commercial (Existing)", "onsite_reduce": 50.0,
+                "eui_pct_reduce": 20.0, "eui_bench_yr": 2026, "start_yr": 2028,
+                "apply_frac": 1.0, "regu_type": "state", "jurisdiction": "CA"}],
+            codes=[],
+        )
+        eng = run.Engine.__new__(run.Engine)
+        eng.handyvars = hv
+
+        # 1) _conv_mseg_info excludes bldg_type == "unspecified" while keeping CBECS "other"
+        self.assertIsNone(eng._conv_mseg_info(
+            ["primary", "CA", "unspecified", "natural gas", "unspecified", None, "existing"]))
+        self.assertEqual(
+            eng._conv_mseg_info(
+                ["primary", "CA", "other", "natural gas", "other", None, "existing"]),
+            ("CA", "commercial", "natural gas", "other", "existing"))
+
+        # 2) sf_norm cumulatively subtracts annual new floor space (commercial) and new homes (res)
+        # Commercial: total grows 100 -> 104 -> 108 MSF, annual new = 5 MSF/yr ->
+        # cumulative new = 5, 10, 15 -> existing sf = 95, 94, 93 MSF (shrinks < 1x!)
+        # Residential: total homes 100 -> 102 -> 104, annual new homes = 4/yr ->
+        # cumulative new homes = 4, 8, 12 -> existing sf = 200 * (1 - cum_new/tot_homes)
+        msegs = {
+            "CA": {
+                "large office": {
+                    "total square footage": {"2026": 100.0, "2027": 104.0, "2028": 108.0},
+                    "new square footage": {"2026": 5.0, "2027": 5.0, "2028": 5.0},
+                },
+                "other": {
+                    "total square footage": {"2026": 0.0, "2027": 0.0, "2028": 0.0},
+                    "new square footage": {"2026": 0.0, "2027": 0.0, "2028": 0.0},
+                },
+                "single family home": {
+                    "total square footage": {"2026": 200.0, "2027": 204.0, "2028": 208.0},
+                    "total homes": {"2026": 100.0, "2027": 102.0, "2028": 104.0},
+                    "new homes": {"2026": 4.0, "2027": 4.0, "2028": 4.0},
+                },
+            }
+        }
+        com_norm = eng.sf_norm(
+            {"baseline": {"2026": 95e6, "2027": 94e6, "2028": 93e6}},
+            msegs, "CA", "Commercial (Existing)", "existing")
+        for yr in years:
+            self.assertAlmostEqual(com_norm["baseline"][yr], 1.0)
+
+        res_exist_sf = {
+            "2026": 200.0 * (1 - 4.0 / 100.0),
+            "2027": 204.0 * (1 - 8.0 / 102.0),
+            "2028": 208.0 * (1 - 12.0 / 104.0),
+        }
+        res_norm = eng.sf_norm(
+            {"baseline": {yr: res_exist_sf[yr] * 1e6 for yr in years}},
+            msegs, "CA", "Single Family/Manufactured Homes (Existing)", "existing")
+        for yr in years:
+            self.assertAlmostEqual(res_norm["baseline"][yr], 1.0)
+
+        # 3) process_codes_bps holds aside "unspecified" during Stage 1 & Stage 2 and restores it:
+        # CBECS "other" NG energy scales with existing sf (95, 94, 93 -> constant EUI = 1e-6),
+        # while "unspecified" NG energy is 900 every year. In 2028 (start_yr):
+        # - Stage 1 converts 50% of CBECS 93 (= 46.5, NOT 50% of 993!) to electric (1:1)
+        # - Stage 2 requires 20% EUI cut (0% achieved at 1:1 -> reduces remaining 46.5 CBECS NG by
+        #   20% = 9.3 and BPS 46.5 electric by 20% = 9.3 -> 37.2 CBECS NG + 900 unspecified = 937.2)
+        cbecs_e = {"2026": 95.0, "2027": 94.0, "2028": 93.0}
+        unspec_e = {"2026": 900.0, "2027": 900.0, "2028": 900.0}
+        tot_e = {yr: cbecs_e[yr] + unspec_e[yr] for yr in years}
+        z = {yr: 0.0 for yr in years}
+
+        k_cbecs = str(("primary", "CA", "other", "natural gas", "other", None, "existing"))
+        k_unspec = str((
+            "primary", "CA", "unspecified", "natural gas", "unspecified", None, "existing"))
+
+        def _adj_entry(series):
+            return {
+                "stock": {"total": {"all": dict(series), "measure": dict(series)}},
+                "energy": {"total": {"baseline": dict(series), "efficient": dict(series),
+                                     "efficient-captured": dict(series)}},
+            }
+
+        brk = {
+            "stock": {
+                "baseline": {"CA": {"Commercial (Existing)": {"Other": {
+                    "Electric": dict(z), "Natural Gas": dict(tot_e)}}}},
+                "efficient": {"CA": {"Commercial (Existing)": {"Other": {
+                    "Electric": dict(z), "Natural Gas": dict(tot_e)}}}},
+            },
+            "energy": {
+                "baseline": {"CA": {"Commercial (Existing)": {"Other": {
+                    "Electric": dict(z), "Natural Gas": dict(tot_e)}}}},
+                "efficient": {"CA": {"Commercial (Existing)": {"Other": {
+                    "Electric": dict(z), "Natural Gas": dict(tot_e)}}}},
+                "efficient-captured": {"CA": {"Commercial (Existing)": {"Other": {
+                    "Electric": dict(z), "Natural Gas": dict(tot_e)}}}},
+                "savings": {"CA": {"Commercial (Existing)": {"Other": {
+                    "Electric": dict(z), "Natural Gas": dict(z)}}}},
+            },
+        }
+        meas_other = types.SimpleNamespace(
+            name="(C) Ref. Case Fossil Other",
+            climate_zone=["CA"],
+            bldg_type=["other", "unspecified"],
+            structure_type=["existing"],
+            fuel_type={"primary": ["natural gas"]},
+            end_use={"primary": ["other", "unspecified"]},
+            technology={"primary": None},
+            fuel_switch_to=None,
+            min_eff_elec_flag=None,
+            backup_fuel_fraction=None,
+            markets={"Max adoption potential": {
+                "uncompeted": {"mseg_out_break": copy.deepcopy(brk)},
+                "competed": {
+                    "mseg_out_break": copy.deepcopy(brk),
+                    "master_mseg": {
+                        "stock": {"total": {"all": dict(tot_e), "measure": dict(tot_e)}},
+                        "energy": {"total": {"baseline": dict(tot_e), "efficient": dict(tot_e)}}},
+                    "mseg_adjust": {"contributing mseg keys and values": {
+                        k_cbecs: _adj_entry(cbecs_e),
+                        k_unspec: _adj_entry(unspec_e)}}}}},
+            savings={"Max adoption potential": {
+                "competed": {"energy": {"savings": dict(z)}}}},
+        )
+        eng.measures = [meas_other]
+        opts = types.SimpleNamespace(verbose=False)
+        cdbps_out = eng.process_codes_bps(
+            opts, "Max adoption potential", msegs, hv, False,
+            1.0, 1.0, 1.0, 1.0, True, False)
+
+        # Unspecified 900 stays untouched in Fossil Other; only CBECS 93 is hit (93 - 46.5 - 9.3)
+        ng_eff_2028 = (meas_other.markets["Max adoption potential"]["competed"]["mseg_out_break"]
+                       ["energy"]["efficient"]["CA"]["Commercial (Existing)"]["Other"]
+                       ["Natural Gas"]["2028"])
+        self.assertAlmostEqual(ng_eff_2028, 900.0 + 37.2)
+        self.assertAlmostEqual(
+            meas_other.markets["Max adoption potential"]["competed"]["master_mseg"]
+            ["energy"]["total"]["efficient"]["2028"],
+            937.2)
+        # BPS Commercial converts 46.5 NG -> 46.5 Electric in Stage 1, plus 9.3 NG Stage 2 EUI cut
+        # (= 55.8 total NG baseline moved to BPS, NOT ~500+ from unspecified!)
+        bps_el_2028 = (cdbps_out[0].markets["Max adoption potential"]["mseg_out_break"]
+                       ["energy"]["efficient"]["CA"]["Commercial (Existing)"]["Other"]
+                       ["Electric"]["2028"])
+        bps_ng_base_2028 = (cdbps_out[0].markets["Max adoption potential"]["mseg_out_break"]
+                            ["energy"]["baseline"]["CA"]["Commercial (Existing)"]["Other"]
+                            ["Natural Gas"]["2028"])
+        self.assertAlmostEqual(bps_el_2028, 46.5)
+        self.assertAlmostEqual(bps_ng_base_2028, 55.8)
 
 
 class DelayedEntryFuelSplitTest(unittest.TestCase):
@@ -30224,6 +30763,190 @@ class DelayedEntryFuelSplitTest(unittest.TestCase):
         # Zeroed stock and efficient HP stock cost on the linked cooling segment stay zero
         self.assertEqual(res_linked["adj"]["stock"]["total"]["measure"]["2028"], 0.0)
         self.assertEqual(res_linked["adj"]["cost"]["stock"]["total"]["efficient"]["2028"], 0.0)
+
+
+class CodeBPSIncCapcostStabilityTest(unittest.TestCase):
+    """Test stability, Ref. Case / non-saving exclusion, carry-forward, and flooring of inc_capcost.
+
+    Verifies that Stage 2 code/BPS incremental capital costs:
+    1) Exclude Data Centers from both whole-segment energy and inc_capcost sums,
+    2) Include Ref. Case and non-saving measures in whole-segment energy (for EUI/code targets)
+       while excluding ref_case_flag measures and measures with non-positive energy savings from
+       inc_capcost so opposite-signed savings cannot cancel near zero and create a 1/x spike,
+    3) Default to 0.0 before any positive-savings year exists, carry forward the most recent
+       positive-savings year's stable inc_capcost when a subsequent year has no positive savings,
+       and floor negative incremental costs (efficient cheaper than baseline) at 0.0.
+    """
+
+    def test_inc_capcost_excludes_non_saving_and_carries_forward_floored(self):
+        import types
+
+        years = ["2026", "2027", "2028", "2029", "2030"]
+        sch = "Max adoption potential"
+        hv = types.SimpleNamespace(
+            aeo_years=years,
+            adopt_schemes=[sch],
+            brk_vars=["stock", "energy", "capital cost"],
+            brk_mast_map={"stock": "stock", "energy": "energy",
+                          "capital cost": ["cost", "stock"]},
+            cost_convert={"stock": 1.0, "energy": 1.0, "carbon": 1.0},
+            res_bldg_types=["single family home"],
+            com_bldg_types=["large office"],
+            out_break_czones={"WA": ["WA"]},
+            out_break_bldgtypes={"Commercial (Existing)": ["existing", "large office"]},
+            out_break_enduses={"Heating (Equip.)": ["heating"], "Cooking": ["cooking"]},
+            out_break_eus_w_fsplits=["Heating (Equip.)", "Cooking"],
+            out_break_fuels={"Electric": ["electricity"], "Natural Gas": ["natural gas"]},
+            conversion_fracs=None,
+            conversion_eus=[],
+            exog_rates=False,
+            codes=[],
+            bps=[{
+                "reg": "WA", "bldg": "Commercial (Existing)", "onsite_reduce": 0.0,
+                "eui_pct_reduce": 50.0, "eui_bench_yr": 2026, "start_yr": 2026,
+                "apply_frac": 1.0, "regu_type": "state", "jurisdiction": "WA"}],
+        )
+        z = {y: 0.0 for y in years}
+
+        def make_meas(name, eu_brk, eu_raw, e_base, e_eff, c_base, c_eff, ref_flag=False):
+            e_sav = {y: e_base[y] - e_eff[y] for y in years}
+            c_sav = {y: c_base[y] - c_eff[y] for y in years}
+            other_eu = "Cooking" if eu_brk == "Heating (Equip.)" else "Heating (Equip.)"
+
+            def brk_var(b_d, e_d, s_d=None):
+                out = {
+                    "baseline": {"WA": {"Commercial (Existing)": {
+                        eu_brk: {"Electric": dict(z), "Natural Gas": dict(b_d)},
+                        other_eu: {"Electric": {}, "Natural Gas": {}}}}},
+                    "efficient": {"WA": {"Commercial (Existing)": {
+                        eu_brk: {"Electric": dict(z), "Natural Gas": dict(e_d)},
+                        other_eu: {"Electric": {}, "Natural Gas": {}}}}},
+                }
+                if s_d is not None:
+                    out["savings"] = {"WA": {"Commercial (Existing)": {
+                        eu_brk: {"Electric": dict(z), "Natural Gas": dict(s_d)},
+                        other_eu: {"Electric": {}, "Natural Gas": {}}}}}
+                return out
+
+            brk = {
+                "stock": brk_var(z, z),
+                "energy": brk_var(e_base, e_eff, e_sav),
+                "capital cost": brk_var(c_base, c_eff, c_sav),
+            }
+            mast = {
+                "stock": {"total": {"all": dict(z), "measure": dict(z)}},
+                "energy": {"total": {"baseline": dict(e_base), "efficient": dict(e_eff)}},
+                "cost": {"stock": {"total": {"baseline": dict(c_base),
+                                             "efficient": dict(c_eff)}}},
+            }
+            return types.SimpleNamespace(
+                name=name,
+                ref_case_flag=ref_flag,
+                climate_zone=["WA"],
+                bldg_type=["large office"],
+                structure_type=["existing"],
+                fuel_type={"primary": ["natural gas"]},
+                end_use={"primary": [eu_raw]},
+                technology={"primary": ["gas_boiler"]},
+                fuel_switch_to=None,
+                min_eff_elec_flag=None,
+                backup_fuel_fraction=None,
+                markets={sch: {
+                    "uncompeted": {"mseg_out_break": copy.deepcopy(brk)},
+                    "competed": {"mseg_out_break": copy.deepcopy(brk),
+                                 "master_mseg": copy.deepcopy(mast)}}},
+                savings={sch: {"competed": {
+                    "energy": {"savings": dict(e_sav)},
+                    "stock": {"cost savings": dict(c_sav)}}}},
+            )
+
+        # 1) Efficiency ECM:
+        #    2026: no savings (100 -> 100), cost 100 -> 140
+        #    2027: +10 savings (100 -> 90), +40 cost (100 -> 140) => inc_capcost = 4.0
+        #    2028: no savings (100 -> 100), cost 100 -> 140       => carry forward 4.0
+        #    2029: +10 savings (100 -> 90), -20 cost (100 -> 80)  => floored at 0.0
+        #    2030: no savings (100 -> 100), cost 100 -> 140       => carry forward 0.0
+        m_eff = make_meas(
+            "(C) Efficient Boiler", "Heating (Equip.)", "heating",
+            e_base={y: 100.0 for y in years},
+            e_eff={"2026": 100.0, "2027": 90.0, "2028": 100.0, "2029": 90.0, "2030": 100.0},
+            c_base={y: 100.0 for y in years},
+            c_eff={"2026": 140.0, "2027": 140.0, "2028": 140.0, "2029": 80.0, "2030": 140.0},
+            ref_flag=False,
+        )
+        # 2) Non-Ref. Case measure with negative energy savings (-9.99 in 2027, nearly cancelling
+        #    m_eff's +10) and huge +5000 capital cost delta: must NOT create a 1/x spike
+        m_neg = make_meas(
+            "(C) Ref. Case Resist. WH FS", "Heating (Equip.)", "heating",
+            e_base={y: 50.0 for y in years},
+            e_eff={"2026": 55.0, "2027": 59.99, "2028": 55.0, "2029": 55.0, "2030": 55.0},
+            c_base={y: 100.0 for y in years},
+            c_eff={y: 5100.0 for y in years},
+            ref_flag=False,
+        )
+        # 3) Ref. Case measure (ref_case_flag=True) with small positive drift (+1) and huge +10000
+        #    cost delta: included in whole-segment energy, excluded from inc_capcost
+        m_ref = make_meas(
+            "(C) Ref. Case Gas Range", "Cooking", "cooking",
+            e_base={y: 50.0 for y in years},
+            e_eff={y: 49.0 for y in years},
+            c_base={y: 100.0 for y in years},
+            c_eff={y: 10100.0 for y in years},
+            ref_flag=True,
+        )
+        # 4) Data Centers measure: excluded completely from sum_energy_and_cost_data
+        m_dc = make_meas(
+            "(C) Ref. Case Data Centers", "Cooking", "cooking",
+            e_base={y: 500.0 for y in years},
+            e_eff={y: 400.0 for y in years},
+            c_base={y: 0.0 for y in years},
+            c_eff={y: 99999.0 for y in years},
+            ref_flag=False,
+        )
+
+        msegs = {"WA": {"large office": {
+            "total square footage": {y: 100.0 for y in years},
+            "new square footage": {y: 0.0 for y in years}}}}
+
+        eng = run.Engine.__new__(run.Engine)
+        eng.handyvars = hv
+        eng.measures = [m_eff, m_neg, m_ref, m_dc]
+
+        sums = eng.sum_energy_and_cost_data(
+            "WA", "Commercial (Existing)", "existing", sch, None, [])
+        # Whole-segment baseline energy sums m_eff (100) + m_neg (50) + m_ref (50) = 200 (no DC)
+        for y in years:
+            self.assertAlmostEqual(sums["energy"]["baseline"][y], 200.0)
+        # inc_capcost_energy only includes m_eff in 2027 and 2029 (0 in 2026, 2028, 2030)
+        self.assertEqual(
+            sums["inc_capcost_energy"]["baseline"],
+            {"2026": 0, "2027": 100.0, "2028": 0, "2029": 100.0, "2030": 0})
+        self.assertEqual(
+            sums["inc_capcost_energy"]["efficient"],
+            {"2026": 0, "2027": 90.0, "2028": 0, "2029": 90.0, "2030": 0})
+
+        opts = types.SimpleNamespace(verbose=False)
+        cdbps_out = eng.process_codes_bps(
+            opts, sch, msegs, hv, False, 1.0, 1.0, 1.0, 1.0, False, True)
+        bps_com = cdbps_out[0]
+        bps_cap_eff = bps_com.markets[sch]["master_mseg"]["cost"]["stock"]["total"]["efficient"]
+
+        # Benchmark baseline (2026) = 200, 50% EUI target => allowed efficient energy = 100.
+        # Actual non-DC efficient energy:
+        #   2026: 100 + 55 + 49 = 204 -> reduction = 104, inc_capcost = 0.0 -> cost = 0.0
+        #   2027: 90 + 59.99 + 49 = 198.99 -> reduction = 98.99, inc_capcost = 4.0 -> 395.96
+        #   2028: 100 + 55 + 49 = 204 -> reduction = 104, carried inc_capcost = 4.0 -> 416.0
+        #   2029: 90 + 55 + 49 = 194 -> reduction = 94, floored inc_capcost = 0.0 -> 0.0
+        #   2030: 100 + 55 + 49 = 204 -> reduction = 104, carried inc_capcost = 0.0 -> 0.0
+        expected_cap_eff = {
+            "2026": 0.0,
+            "2027": 98.99 * 4.0,
+            "2028": 104.0 * 4.0,
+            "2029": 0.0,
+            "2030": 0.0,
+        }
+        for y in years:
+            self.assertAlmostEqual(bps_cap_eff[y], expected_cap_eff[y], places=6)
 
 
 # Offer external code execution (include all lines below this point in all
