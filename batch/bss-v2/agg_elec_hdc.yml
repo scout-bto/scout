@@ -167,14 +167,12 @@ ecm_prep:
     "(R) Bst. HP TS (Resist.) & Env.+",
     "(C) Bst. HP FS (RTU, NG Ht.) & Env.+",
     "(C) Bst. HP FS (NG Boiler) & Env.+"
-  ]
+    ]
   alt_regions: State
   site_energy: true
   rp_persist: true
   no_scnd_lgt: true
   pkg_env_costs: include HVAC
-  exog_hp_rates:
-    exog_hp_rate_scenario: bss-agg_elec
   adopt_scn_restrict: Max adoption potential
   retrofits:
     retrofit_type: constant
@@ -183,15 +181,19 @@ ecm_prep:
   elec_upgrade_costs: shares
   sub_fed_policy:
     low_volume_rate: aggressive-electric
-    state_appl_regs: null
-    bps: null
-    codes: null
+    state_appl_regs: aggressive-electric
+    bps: aggressive-electric
+    codes: aggressive-electric
+    bps_comply_res: 0.9
+    bps_comply_com: 0.9
+    code_comply_res: 0.9
+    code_comply_com: 0.9
   incentives:
     incentive_levels: aggressive-electric
     incentive_restrictions: null
   price_sensitivity: null
   split_fuel: true 
-  detail_brkout: [regions, fuel types]
+  detail_brkout: [regions, codes/bps, fuel types]
   comstock_gap: true
   report_stk:
     num_units: true
@@ -205,3 +207,4 @@ run:
     2026, 2028, 2030,
     2032, 2034, 2036, 2038, 2040,
     2042, 2044, 2046, 2048, 2050]
+

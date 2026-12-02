@@ -152,6 +152,25 @@
     }
   },
   {
+    "name": "(C) ES HP Pt. FS (RTU, NG Ht.) & Env.",
+    "contributing_ECMs": [
+      "(C) ESTAR HP Pt. FS (RTU, NG Heat)",
+      "(C) 90.1-2022 Walls & Air Sealing"
+    ],
+    "benefits": {
+      "energy savings increase": null,
+      "cost reduction": null
+    },
+    "energy_savings_source": {
+      "notes": null,
+      "source_data": null
+    },
+    "cost_reduction_source": {
+      "notes": null,
+      "source_data": null
+    }
+  },
+  {
     "name": "(C) ES HP FS (RTU, NG Ht.) & Env.",
     "contributing_ECMs": [
       "(C) ESTAR HP FS (RTU, NG Heat)",
@@ -216,6 +235,27 @@
     "name": "(R) Bst. HP Pt. FS (NG Frn.) & Env.+",
     "contributing_ECMs": [
       "(R) Best HP Pt. FS (NG Furnace)",
+      "(R) IECC 2021 Walls & Air Sealing",
+      "(R) IECC 2021 Roofs",
+      "(R) ENERGY STAR Windows"
+    ],
+    "benefits": {
+      "energy savings increase": null,
+      "cost reduction": null
+    },
+    "energy_savings_source": {
+      "notes": null,
+      "source_data": null
+    },
+    "cost_reduction_source": {
+      "notes": null,
+      "source_data": null
+    }
+  },
+  {
+    "name": "(R) Bst. HP Pt. FS (NG Boiler) & Env.+",
+    "contributing_ECMs": [
+      "(R) Best HP Pt. FS (NG Boiler)",
       "(R) IECC 2021 Walls & Air Sealing",
       "(R) IECC 2021 Roofs",
       "(R) ENERGY STAR Windows"
@@ -303,6 +343,46 @@
       "(R) IECC 2021 Walls & Air Sealing",
       "(R) IECC 2021 Roofs",
       "(R) ENERGY STAR Windows"
+    ],
+    "benefits": {
+      "energy savings increase": null,
+      "cost reduction": null
+    },
+    "energy_savings_source": {
+      "notes": null,
+      "source_data": null
+    },
+    "cost_reduction_source": {
+      "notes": null,
+      "source_data": null
+    }
+  },
+  {
+    "name": "(C) Bst. HP Pt. FS (RTU, NG Ht.) & Env.+",
+    "contributing_ECMs": [
+      "(C) Best HP Pt. FS (RTU, NG Heat)",
+      "(C) 90.1-2022 Walls & Air Sealing",
+      "(C) 90.1-2022 Windows"
+    ],
+    "benefits": {
+      "energy savings increase": null,
+      "cost reduction": null
+    },
+    "energy_savings_source": {
+      "notes": null,
+      "source_data": null
+    },
+    "cost_reduction_source": {
+      "notes": null,
+      "source_data": null
+    }
+  },
+  {
+    "name": "(C) Bst. HP Pt. FS (NG Boiler) & Env.+",
+    "contributing_ECMs": [
+      "(C) Best HP Pt. FS (NG Boiler)",
+      "(C) 90.1-2022 Walls & Air Sealing",
+      "(C) 90.1-2022 Windows"
     ],
     "benefits": {
       "energy savings increase": null,
