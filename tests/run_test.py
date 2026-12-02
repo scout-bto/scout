@@ -29621,6 +29621,254 @@ class StateImportTest(unittest.TestCase, CommonMethods):
                 self.assertEqual(output, expected)
 
 
+class ExogDualFuelFixesTest(unittest.TestCase):
+    """Tests for exogenous HP conversion rate and dual-fuel sensitivity fixes."""
+
+    def test_finalize_conv_fracs_clamps_to_unity(self):
+        """finalize_conv_fracs clamps converted/all ratios exceeding 1.0 to 1.0."""
+        import types
+
+        eng = run.Engine.__new__(run.Engine)
+        eng.handyvars = types.SimpleNamespace(aeo_years=["2026", "2027"])
+        conv = {
+            "total": {"MA": {"residential": {"natural gas": {"heating": {"existing": {
+                "2026": {"converted": 7.5, "all": 10.0},
+                "2027": {"converted": 10.18, "all": 10.0}}}}}}},
+            "zero": {"2026": {"converted": 0.0, "all": 0.0}},
+        }
+        out = eng.finalize_conv_fracs(conv)
+        ex = out["total"]["MA"]["residential"]["natural gas"]["heating"]["existing"]
+        self.assertAlmostEqual(ex["2026"], 0.75)
+        self.assertAlmostEqual(ex["2027"], 1.0)
+        self.assertEqual(out["zero"]["2026"], 0)
+
+    def test_linked_cooling_and_ventilation_exog_join_and_appl_reg_skip(self):
+        """find_join_keys and state_app_reg_screen preserve -exog tags on cooling & ventilation."""
+        import types
+
+        eng = run.Engine.__new__(run.Engine)
+        eng.handyvars = types.SimpleNamespace(
+            aeo_years=["2026", "2030"],
+            state_appl_regs=[
+                {"reg": "CO", "bldg": "large office", "vint": "new",
+                 "fuel": "natural gas", "eu": "heating", "tech": "all",
+                 "start_yr": 2026, "apply_frac": 1.0,
+                 "jurisdiction": "CO", "regu_type": "state"},
+                {"reg": "CA", "bldg": "single family home", "vint": "existing",
+                 "fuel": "natural gas", "eu": "heating", "tech": "all",
+                 "start_yr": 2026, "apply_frac": 0.6,
+                 "jurisdiction": "CARB", "regu_type": "state"},
+            ],
+        )
+
+        # Commercial ventilation (None base tech) with new "-fossil_base_exoggas_boiler" and
+        # legacy "fossil_base_exog-gas_boiler" suffixes
+        m_com = types.SimpleNamespace(
+            name="(C) Ref. Case Boiler & Chiller",
+            end_use={"primary": ["heating", "cooling", "ventilation"], "secondary": None},
+            technology={"primary": ["gas_boiler", "scroll_chiller"], "secondary": None},
+            fuel_switch_to=None,
+            tech_switch_to=None,
+            yrs_on_mkt=["2026", "2030"],
+        )
+        for vent_tech in ["-fossil_base_exoggas_boiler", "fossil_base_exog-gas_boiler"]:
+            vent_key = str((
+                "primary", "CO", "large office", "electricity",
+                "ventilation", "supply", vent_tech, "new"))
+            jk = eng.find_join_keys(m_com, vent_key)
+            self.assertIn("gas_boiler-fossil_base_exoggas_boiler", jk[1])
+            yrs_on_mkt, noapply = eng.state_app_reg_screen([m_com], [jk])
+            self.assertEqual(yrs_on_mkt[0], ["2026", "2030"])
+            self.assertEqual(noapply[0], {"2026": 0, "2030": 0})
+
+        # Residential paired cooling with -fossil_base_exog in stk_cost_dat_keys[0][1]
+        m_res = types.SimpleNamespace(
+            name="(R) Ref. Case NG Furnace & AC",
+            end_use={"primary": ["heating", "cooling"], "secondary": None},
+            technology={"primary": ["furnace (NG)", "central AC"], "secondary": None},
+            fuel_switch_to=None,
+            tech_switch_to=None,
+            yrs_on_mkt=["2026", "2030"],
+        )
+        cool_key = str((
+            "primary", "CA", "single family home", "electricity",
+            "cooling", "supply", "central AC-fossil_base_exogfurnace (NG)", "existing"))
+        jk_res = eng.find_join_keys(m_res, cool_key)
+        self.assertIn("furnace (NG)-fossil_base_exogfurnace (NG)", jk_res[1])
+        yrs_on_mkt_r, noapply_r = eng.state_app_reg_screen([m_res], [jk_res])
+        self.assertEqual(yrs_on_mkt_r[0], ["2026", "2030"])
+        self.assertEqual(noapply_r[0], {"2026": 0, "2030": 0})
+
+    def test_multi_fuel_anchor_pooling_in_run_engine(self):
+        """Multi-fuel (distillate + LPG) measures pool anchor stock & costs onto paired CAC."""
+        import types
+
+        years = ["2026", "2027"]
+        hv = types.SimpleNamespace(
+            aeo_years=years,
+            adopt_schemes=["Max adoption potential"],
+            brk_vars=["stock", "energy", "carbon"],
+            adj_vars=["stock", "capital cost", "energy cost", "carbon cost", "energy", "carbon"],
+            out_break_czones={"AZ": ["AZ"]},
+            out_break_bldgtypes={
+                "Single Family/Manufactured Homes (Existing)": ["existing", "single family home"]},
+            out_break_enduses={
+                "Heating (Equip.)": ["heating"], "Cooling (Equip.)": ["cooling"]},
+            out_break_eus_w_fsplits=[],
+            out_break_fuels={
+                "Electric": ["electricity"],
+                "Non-Electric": ["distillate", "other fuel"]},
+            all_fuel_tpl={y: 1 for y in years},
+            no_fuel_tpl={y: 0 for y in years},
+            results_brk_vars_tpl={
+                v: {"baseline": None, "efficient": None, "savings": None}
+                for v in ["stock", "energy", "carbon"]},
+            cost_convert={"stock": 1.0, "energy": 1.0, "carbon": 1.0},
+            state_appl_regs=None,
+            delay_adj_vars=["energy", "carbon", "energy cost"],
+            mast_vars=["stock", "energy", "carbon", "cost"],
+            cost_brk_vars=[],
+            conversion_fracs=None,
+            conversion_eus=[],
+        )
+        eng = run.Engine.__new__(run.Engine)
+        eng.handyvars = hv
+        eng.opts = types.SimpleNamespace(write_elec_conv_fracs=False)
+        eng._mseg_key_meta_cache = {}
+        eng.output_ecms_cfs = None
+
+        oil_key = str((
+            "primary", "AZ", "single family home", "distillate", "heating", "supply",
+            "furnace (distillate)-fossil_switch_exogfurnace (distillate)", "existing"))
+        lpg_key = str((
+            "primary", "AZ", "single family home", "other fuel", "heating", "supply",
+            "furnace (LPG)-fossil_switch_exogfurnace (distillate)", "existing"))
+        cac_key = str((
+            "primary", "AZ", "single family home", "electricity", "cooling", "supply",
+            "central AC-fossil_switch_exogfurnace (distillate)", "existing"))
+
+        def _seg(tot_s, comp_s, stk_cost, eng_cost):
+            return {
+                "sub-market scaling": 1.0,
+                "stock": {
+                    "total": {"all": {y: tot_s for y in years},
+                              "measure": {y: tot_s for y in years}},
+                    "competed": {"all": {y: comp_s for y in years},
+                                 "measure": {y: comp_s for y in years}}},
+                "energy": {
+                    "total": {"baseline": {y: 100.0 for y in years},
+                              "efficient": {y: 50.0 for y in years}},
+                    "competed": {"baseline": {y: 20.0 for y in years},
+                                 "efficient": {y: 10.0 for y in years}}},
+                "carbon": {
+                    "total": {"baseline": {y: 10.0 for y in years},
+                              "efficient": {y: 5.0 for y in years}},
+                    "competed": {"baseline": {y: 2.0 for y in years},
+                                 "efficient": {y: 1.0 for y in years}}},
+                "cost": {
+                    "stock": {
+                        "total": {"baseline": {y: 0.0 for y in years},
+                                  "efficient": {y: stk_cost for y in years}},
+                        "competed": {"baseline": {y: 0.0 for y in years},
+                                     "efficient": {y: stk_cost for y in years}}},
+                    "energy": {
+                        "total": {"baseline": {y: 0.0 for y in years},
+                                  "efficient": {y: eng_cost for y in years}},
+                        "competed": {"baseline": {y: 0.0 for y in years},
+                                     "efficient": {y: eng_cost for y in years}}},
+                    "carbon": {
+                        "total": {"baseline": {y: 0.0 for y in years},
+                                  "efficient": {y: 0.0 for y in years}},
+                        "competed": {"baseline": {y: 0.0 for y in years},
+                                     "efficient": {y: 0.0 for y in years}}}},
+            }
+
+        # AZ-like case: 0 distillate furnaces, 20 total / 4 competed LPG furnaces
+        ctb = {
+            oil_key: _seg(0.0, 0.0, 0.0, 0.0),
+            lpg_key: _seg(20.0, 4.0, 4000.0, 400.0),
+            cac_key: _seg(20.0, 4.0, 2000.0, 200.0),
+        }
+        choice_p = {
+            k: {"b1": {y: -0.001 for y in years}, "b2": {y: -0.005 for y in years}}
+            for k in [oil_key, lpg_key, cac_key]}
+        lnk_vals = {
+            oil_key: {"stock": {y: 0.0 for y in years}, "energy": {y: 0.0 for y in years}},
+            lpg_key: {"stock": {y: 2000.0 for y in years}, "energy": {y: 200.0 for y in years}},
+        }
+        mast = _seg(20.0, 4.0, 6000.0, 600.0)
+        z_yr = {y: 0.0 for y in years}
+        brk_empty = {
+            v: {s: {"AZ": {"Single Family/Manufactured Homes (Existing)": {
+                "Cooling (Equip.)": dict(z_yr)}}}
+                for s in ["baseline", "efficient", "savings"]}
+            for v in ["stock", "energy", "carbon"]}
+
+        def _mk_dual(name, stk_c, eng_c):
+            c_copy = copy.deepcopy(ctb)
+            c_copy[lpg_key] = _seg(20.0, 4.0, stk_c, eng_c)
+            m_dict = {
+                "master_mseg": copy.deepcopy(mast),
+                "mseg_out_break": copy.deepcopy(brk_empty),
+                "mseg_adjust": {
+                    "contributing mseg keys and values": c_copy,
+                    "linked mseg values": copy.deepcopy(lnk_vals),
+                    "competed choice parameters": copy.deepcopy(choice_p),
+                    "secondary mseg adjustments": {
+                        "market share": {"original energy (total captured)": {}}}},
+            }
+            return types.SimpleNamespace(
+                name=name,
+                fuel_type={"primary": ["electricity", "distillate", "other fuel"]},
+                end_use={"primary": ["heating", "cooling"], "secondary": None},
+                technology={
+                    "primary": ["furnace (distillate)", "furnace (LPG)", "central AC"],
+                    "secondary": None},
+                fuel_switch_to="electricity",
+                tech_switch_to=None,
+                fug_e="",
+                market_entry_year=2026,
+                yrs_on_mkt=years,
+                markets={
+                    "Technical potential": {
+                        "uncompeted": copy.deepcopy(m_dict),
+                        "competed": copy.deepcopy(m_dict)},
+                    "Max adoption potential": {
+                        "uncompeted": copy.deepcopy(m_dict),
+                        "competed": copy.deepcopy(m_dict)}},
+                update_results={
+                    "savings": {"Max adoption potential": {"competed": False}},
+                    "financial metrics": False},
+            )
+
+        m1 = _mk_dual("(R) ESTAR HP Pt. FS (Oth. Fs. Frn.)", 4000.0, 400.0)
+        m2 = _mk_dual("(R) Best HP Pt. FS (Oth. Fs. Frn.)", 6000.0, 300.0)
+
+        resolved = eng.find_multi_anchor_join_keys(
+            m1, cac_key,
+            m1.markets["Max adoption potential"]["uncompeted"][
+                "mseg_adjust"]["contributing mseg keys and values"])
+        self.assertEqual(resolved, [oil_key, lpg_key])
+
+        jk_m1 = eng.find_join_keys(m1, cac_key)
+        adj_res = eng.compete_adj_dicts(m1, cac_key, "Max adoption potential", jk_m1)
+        adj_stk_trk = adj_res[-1]
+        # Pooled stock across (0 oil + 20 LPG) = 20 total, 4 competed (NOT 0 from oil!)
+        self.assertAlmostEqual(adj_stk_trk["total"]["all"]["2026"], 20.0)
+        self.assertAlmostEqual(adj_stk_trk["competed"]["all"]["2026"], 4.0)
+
+        # Compete m1 and m2 on cac_key; lower-cost m1 should capture > 0.5 share (NOT 0.5 tie
+        # from zeroed oil unit costs!) and sum of baseline cooling energy across m1+m2 == 100.0
+        opts_comp = types.SimpleNamespace(first_cost_choice=False, high_res_comp=True)
+        eng.compete_res_primary([m1, m2], cac_key, "Max adoption potential", opts_comp)
+        e1 = (m1.markets["Max adoption potential"]["competed"]["mseg_adjust"]
+              ["contributing mseg keys and values"][cac_key]["energy"]["total"]["baseline"]["2027"])
+        e2 = (m2.markets["Max adoption potential"]["competed"]["mseg_adjust"]
+              ["contributing mseg keys and values"][cac_key]["energy"]["total"]["baseline"]["2027"])
+        self.assertGreater(e1, 50.0)
+        self.assertAlmostEqual(e1 + e2, 100.0)
+
+
 class DelayedEntryFuelSplitTest(unittest.TestCase):
     """Test fuel splits/efficient-captured energy for fuel switching w/ delayed market entry.
 

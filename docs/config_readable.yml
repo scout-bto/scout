@@ -61,6 +61,11 @@ ecm_prep:
     electrical infastructure upgrade costs. Allowed values are
     {all, ignore, shares, null}. Default shares
   exog_hp_rates:
+    exog_hp_end_uses: (array) Optional subset of conversion end
+      uses to apply exogenous conversion rates to (e.g., [heating]).
+      If null or omitted, exogenous rates apply to all supported
+      conversion end uses. Allowed values are 0 or more of {cooking,
+      drying, heating, other, water heating}. Default null
     exog_hp_rate_scenario: (string) Conversion scenario to use
       for exogenous rates of conversion to HPs/electric equipment.
       May be drawn from legacy Guidehouse ('gh-') conversion scenarios
@@ -69,6 +74,10 @@ ecm_prep:
       results. Allowed values are {bss-agg_elec, bss-brk, gh-aggressive,
       gh-conservative, gh-most aggressive, gh-optimistic, null}.
       Default null
+    fossil_only: (boolean) If true, apply exogenous conversion
+      rates only to fossil fuel-switching segments (excluding
+      electric resistance-to-HP technology switching). Default
+      False
     switch_all_retrofit_hp: (boolean) Only relevant to Guidehouse
       scenarios. If true, assume all retrofits convert to heat
       pumps/electric alternative, otherwise, retrofits are subject

@@ -173,6 +173,8 @@ class UsefulVars(object):
         out_break_eus_w_fsplits (List): List of end use categories that
             would potentially apply across multiple fuels.
         resist_ht_tech (list): Flag for resistance-based heating technology.
+        res_bldg_types (list): Residential microsegment building type names.
+        com_bldg_types (list): Commercial microsegment building type names.
         regions (str): Regions to use in geographically breaking out the data.
         region_inout_namepairs (dict): Input/output region name pairs.
         common_cost_yr (str) = Common year for all cost calculations.
@@ -206,6 +208,12 @@ class UsefulVars(object):
         self.out_break_eus_w_fsplits = gvars["out_break_eus_w_fsplits"]
         self.resist_ht_tech = [
             "elec_boiler", "electric_res-heat", "resistance heat"]
+        self.res_bldg_types = [
+            "single family home", "multi family home", "mobile home"]
+        self.com_bldg_types = [
+            "assembly", "education", "food sales", "food service",
+            "health care", "lodging", "large office", "small office",
+            "mercantile/service", "warehouse", "other", "unspecified"]
         # is added to the commercial time preferences below to determine consumer choice
         risk_free_rate = 0.047
         # Set commercial time prefs and region in/out name pairs as unique
@@ -312,6 +320,8 @@ class UsefulVars(object):
         else:
             for k in state_vars:
                 setattr(self, k, None)
+        # Record whether exogenous HP conversion rates are active for downstream Code/BPS checks
+        self.exog_rates = exog_rates
         # Initialize conversion fraction output; only calculate and write out conversion fractions
         # for scenarios run with endogenous electrification calculations
         if opts.write_elec_conv_fracs and not exog_rates:
@@ -1157,6 +1167,41 @@ class Engine(object):
 
         return gap_wts_fin
 
+    def _map_conv_fuel(self, base_fuel, bldg_type, tech):
+        """Map raw microsegment fuel to output fuel breakout used in conversion fractions."""
+        if len(self.handyvars.out_break_fuels.keys()) > 2 and base_fuel == "other fuel":
+            if tech is not None and any([x in tech for x in ["coal", "kerosene"]]):
+                return "distillate/other"
+            elif bldg_type == "commercial":
+                return "distillate/other"
+            elif tech is not None and "wood" in tech:
+                return "biomass"
+            else:
+                return "propane"
+        return [x[0] for x in self.handyvars.out_break_fuels.items()
+                if base_fuel in x[1]][0].lower()
+
+    def _conv_mseg_info(self, key_list):
+        """Return (reg, bldg_type, fuel_conv, eu_conv, vint) if mseg is eligible for conv_fracs."""
+        if key_list[0] != "primary" or "demand" in key_list or key_list[2] == "unspecified":
+            return None
+        tech = key_list[-2]
+        if tech is not None and ("HP" in tech or "stove (wood)" in tech):
+            return None
+        eu = key_list[4]
+        if eu == "other" and len(key_list) > 5 and key_list[5] == "freezers":
+            return None
+        if eu == "unspecified":
+            eu_conv = "other"
+        elif eu in self.handyvars.conversion_eus:
+            eu_conv = eu
+        else:
+            return None
+        bldg_type = ("residential" if key_list[2] in self.handyvars.res_bldg_types
+                     else "commercial")
+        fuel_conv = self._map_conv_fuel(key_list[3], bldg_type, tech)
+        return key_list[1], bldg_type, fuel_conv, eu_conv, key_list[-1]
+
     def finalize_conv_denoms(self, adopt_scheme, conv_fracs):
         """Find totals of all energy that could be converted to new electric tech by segment.
 
@@ -1170,39 +1215,62 @@ class Engine(object):
             units that could be converted, in addition to the number that was converted, which
             was updated within the previous functions.
         """
-        # Map between measure output breakouts and the breakouts used in conversions
-        # End uses: in conversions names are lower case; 'heating' drops '(Equip.)' from breakouts
+        # Map between measure output breakouts and the breakouts used in conversions (fallback
+        # when contributing microsegment adjustments are unavailable, e.g., no_comp mode)
         eu_out_break_conv_map = {x: x.lower() if x != "Heating (Equip.)" else "heating"
                                  for x in self.handyvars.out_break_enduses}
-        # Buildings: map into higher-level residential and commercial
         res_bldg_types = ["Single Family", "Multi Family", "Manufactured", "Residential"]
         bldg_out_break_conv_map = {
             x: ("residential" if any([y in x for y in res_bldg_types]) else "commercial") for
             x in self.handyvars.out_break_bldgtypes}
-        # Fuels: take as-is but lower case
         fuel_out_break_conv_map = {x: x.lower() for x in self.handyvars.out_break_fuels}
 
-        # Loop across all measures and sum all possible energy that could be converted to another
-        # technology, by region, bulding type, fuel type, end use and building vintage
+        # Loop across all measures and sum all possible stock that could be converted to another
+        # technology, by region, building type, fuel type, end use and building vintage
         for m in self.measures:
-            # Pull fully broken out baseline energy data (post-competition) for each measure
-            brkout = m.markets[adopt_scheme]["competed"]["mseg_out_break"]["stock"]["baseline"]
-            # Loop regions
+            comp_mkts = m.markets[adopt_scheme]["competed"]
+            if "mseg_adjust" in comp_mkts and (
+                    "contributing mseg keys and values" in comp_mkts["mseg_adjust"]):
+                for mseg_key, mseg_val in comp_mkts["mseg_adjust"][
+                        "contributing mseg keys and values"].items():
+                    info = self._conv_mseg_info(list(_literal_eval_cached(mseg_key)))
+                    if info is None:
+                        continue
+                    reg, bldg_conv, fuel_conv, eu_conv, vint_conv = info
+                    stk_all = mseg_val["stock"]["total"]["all"]
+                    for yr in stk_all.keys():
+                        conv_fracs["total"][reg][bldg_conv][fuel_conv][eu_conv][
+                            vint_conv][yr]["all"] += stk_all[yr]
+                continue
+
+            # Fallback to mseg_out_break when mseg_adjust is unavailable; exclude baseline HP and
+            # wood-stove measures and route drying measures to 'drying' rather than 'other'
+            m_tech = getattr(m, "technology", None)
+            m_tech_pri = m_tech["primary"] if isinstance(m_tech, dict) else m_tech
+            if m_tech_pri is not None and (
+                (isinstance(m_tech_pri, str) and (
+                    "HP" in m_tech_pri or "stove (wood)" in m_tech_pri))
+                or (isinstance(m_tech_pri, list) and (
+                    "stove (wood)" in m_tech_pri or all(["HP" in str(t) for t in m_tech_pri])))):
+                continue
+            m_eu = getattr(m, "end_use", None)
+            m_eu_pri = m_eu["primary"] if isinstance(m_eu, dict) else m_eu
+            brkout = comp_mkts["mseg_out_break"]["stock"]["baseline"]
             for reg in brkout.keys():
-                # Loop building types and determine vintage from building type name (always includes
-                # '(New)' or '(Existing)')
                 for bldg in brkout[reg].keys():
                     bldg_conv = bldg_out_break_conv_map[bldg]
                     vint_conv = ["new" if "New" in bldg else "existing"][0]
-                    # Loop end uses
                     for eu in [x[0] for x in eu_out_break_conv_map.items() if
                                x[1] in self.handyvars.conversion_eus]:
                         eu_conv = eu_out_break_conv_map[eu]
-                        # Loop fuels
+                        if eu_conv == "other" and m_eu_pri is not None:
+                            if "drying" in m_eu_pri:
+                                eu_conv = "drying"
+                            elif not any([x in m_eu_pri for x in ["other", "unspecified"]]):
+                                continue
                         for fuel in [x for x in brkout[reg][bldg][eu].keys() if
                                      x in fuel_out_break_conv_map.keys()]:
                             fuel_conv = fuel_out_break_conv_map[fuel]
-                            # Loop years and add to the denominator in the conversion data
                             for yr in brkout[reg][bldg][eu][fuel].keys():
                                 conv_fracs["total"][reg][bldg_conv][fuel_conv][eu_conv][
                                     vint_conv][yr]["all"] += brkout[reg][bldg][eu][fuel][yr]
@@ -1222,10 +1290,10 @@ class Engine(object):
             # Check that terminal nodes (broken out by year) have been reached, if not go further
             if isinstance(i, dict) and k not in self.handyvars.aeo_years:
                 self.finalize_conv_fracs(i)
-            # Year node; divide converted by all stock to get percentages
+            # Year node; divide converted by all stock to get percentages (clamp to <= 1.0)
             elif isinstance(i, dict) and k in self.handyvars.aeo_years:
                 if conv_fracs[k]["all"] != 0:
-                    conv_fracs[k] = conv_fracs[k]["converted"] / conv_fracs[k]["all"]
+                    conv_fracs[k] = min(1.0, conv_fracs[k]["converted"] / conv_fracs[k]["all"])
                 elif isinstance(conv_fracs[k], dict):
                     conv_fracs[k] = 0
         return conv_fracs
@@ -2179,6 +2247,40 @@ class Engine(object):
                             v: l[choice_mseg[m_ind]][v] for v in ["stock", "energy"]}
                     except KeyError:
                         continue
+            # For multi-fuel heating-anchored measures (e.g., distillate + LPG), pool stock and
+            # costs across all matching anchor heating segments onto the paired cooling segment
+            for m_ind, m in enumerate(measures_adj):
+                ctb_dict_tp = m.markets["Technical potential"]["uncompeted"][
+                    "mseg_adjust"]["contributing mseg keys and values"]
+                multi_keys = self.find_multi_anchor_join_keys(m, mseg_key, ctb_dict_tp)
+                if multi_keys is not None:
+                    markets_uc_stk[m_ind] = {
+                        "stock": {"competed": {"measure": {
+                            yr: sum(ctb_dict_tp[k]["stock"]["competed"]["measure"][yr]
+                                    for k in multi_keys)
+                            for yr in self.handyvars.aeo_years}}},
+                        "cost": {
+                            "stock": {"competed": {"efficient": {
+                                yr: sum(ctb_dict_tp[k]["cost"]["stock"]["competed"]["efficient"][yr]
+                                        for k in multi_keys)
+                                for yr in self.handyvars.aeo_years}}},
+                            "energy": {"competed": {"efficient": {
+                                yr: sum(
+                                    ctb_dict_tp[k]["cost"]["energy"]["competed"]["efficient"][yr]
+                                    for k in multi_keys)
+                                for yr in self.handyvars.aeo_years}}}}}
+                    non_zero_keys = [
+                        k for k in multi_keys if any(
+                            ctb_dict_tp[k]["stock"]["total"]["all"][yr] != 0
+                            for yr in self.handyvars.aeo_years)]
+                    choice_mseg[m_ind] = non_zero_keys[0] if non_zero_keys else multi_keys[0]
+                    if len(lnk_costs_in[m_ind]) != 0:
+                        lnk_costs_fin[m_ind] = {
+                            v: {yr: sum(
+                                lnk_costs_in[m_ind].get(k, {}).get(v, {}).get(yr, 0)
+                                for k in multi_keys)
+                                for yr in self.handyvars.aeo_years}
+                            for v in ["stock", "energy"]}
             # Shorthand for number of units captured by measure
             n_units = [markets_uc_stk[m_ind]["stock"]["competed"]["measure"]
                        for m_ind, m in enumerate(measures_adj)]
@@ -2947,24 +3049,40 @@ class Engine(object):
             # for any links/dependencies between mseg and other msegs the measure applies to (
             # assume that first measure in the competing set is representative of links for all)
             mseg_separate = _literal_eval_cached(stk_cost_dat_keys[0][0])
-            # Shorthand for current mseg region, bldg. type, bldg. vintage, fuel, end use, tech.
-            ctb_mseg_params_notech = [mseg_separate[1], mseg_separate[2], mseg_separate[-1],
-                                      mseg_separate[3], mseg_separate[4]]
-            # Determine which (if any) rows in restrictions data apply to current mseg information
-            restrict_rows_no_tech = [
-                x for x in self.handyvars.state_appl_regs if
-                [x["reg"], x["bldg"], x["vint"], x["fuel"], x["eu"]] == ctb_mseg_params_notech]
-            # If tech column does not cover "all" technologies, further check for tech restrictions
-            if not any([x["tech"] == "all" for x in restrict_rows_no_tech]):
-                # Assume that tech names in input file map to standard Scout/EIA technology names;
-                # therefore, remove any additional information that may have been appended to such
-                # names during preparation to further distinguish msegs with exogenous fuel
-                # switching rates and/or specific heating and cooling tech pairings
-                restrict_rows = [
-                    x for x in restrict_rows_no_tech if
-                    mseg_separate[-2].split("-")[0] in x["tech"]]
+            mseg_separate_alt = (
+                _literal_eval_cached(stk_cost_dat_keys[0][1])
+                if len(stk_cost_dat_keys[0]) > 1 and stk_cost_dat_keys[0][1] is not None
+                else None)
+            exog_tags = (
+                "fossil_base_exog", "fossil_switch_exog",
+                "elec_base_exog", "elec_switch_exog")
+            # Skip appliance restrictions when the microsegment (or its linked anchor segment)
+            # is already governed by exogenous conversion rates (which embed restriction shares)
+            if ((mseg_separate[-2] is not None and any([
+                    x in mseg_separate[-2] for x in exog_tags])) or
+                (mseg_separate_alt is not None and mseg_separate_alt[-2] is not None and any([
+                    x in mseg_separate_alt[-2] for x in exog_tags]))):
+                restrict_rows = None
             else:
-                restrict_rows = restrict_rows_no_tech
+                # Shorthand for current mseg region, bldg. type, bldg. vintage, fuel, end use
+                ctb_mseg_params_notech = [mseg_separate[1], mseg_separate[2], mseg_separate[-1],
+                                          mseg_separate[3], mseg_separate[4]]
+                # Determine which (if any) rows in restrictions data apply to current mseg info
+                restrict_rows_no_tech = [
+                    x for x in self.handyvars.state_appl_regs if
+                    [x["reg"], x["bldg"], x["vint"], x["fuel"], x["eu"]] == ctb_mseg_params_notech]
+                # If tech column does not cover "all" technologies, further check for tech
+                # restrictions
+                if not any([x["tech"] == "all" for x in restrict_rows_no_tech]):
+                    # Assume that tech names in input file map to standard Scout/EIA technology
+                    # names; therefore, remove any additional information that may have been
+                    # appended to such names during preparation to further distinguish msegs with
+                    # exogenous fuel switching rates and/or specific heating and cooling tech pairs
+                    restrict_rows = [
+                        x for x in restrict_rows_no_tech if
+                        mseg_separate[-2].split("-")[0] in x["tech"]]
+                else:
+                    restrict_rows = restrict_rows_no_tech
         else:
             restrict_rows = None
 
@@ -4046,15 +4164,22 @@ class Engine(object):
             # Strip any additional information that is added to the
             # EIA technology name to further distinguish msegs with exogenous
             # rates, specific heating and cooling pairings, and/or panel upgrade needs
-            if "-" in key_list[-2]:
-                try:
-                    # Check for panel upgrade info. on the tech. name
-                    panel_info = [x for x in ["-manage", "-no panel"] if x in key_list[-2]][0]
-                    # Add panel info. to other appended tech. info. (after the dash)
-                    tch_apnd = (panel_info + "-" + key_list[-2].split("-")[-1])
-                except IndexError:
-                    # Find appended tech. info. (after the dash)
-                    tch_apnd = ("-" + key_list[-2].split("-")[-1])
+            exog_prefixes = (
+                "fossil_base_exog-", "fossil_switch_exog-",
+                "elec_base_exog-", "elec_switch_exog-")
+            if key_list[-2] is not None and "-" in key_list[-2]:
+                if key_list[-2].startswith(exog_prefixes):
+                    tch_apnd = "-" + key_list[-2].replace("-", "", 1)
+                else:
+                    try:
+                        # Check for panel upgrade info. on the tech. name
+                        panel_info = [
+                            x for x in ["-manage", "-no panel"] if x in key_list[-2]][0]
+                        # Add panel info. to other appended tech. info. (after the dash)
+                        tch_apnd = (panel_info + "-" + key_list[-2].split("-")[-1])
+                    except IndexError:
+                        # Find appended tech. info. (after the dash)
+                        tch_apnd = ("-" + key_list[-2].split("-")[-1])
             else:
                 tch_apnd = ""
             # Determine the building type of the contributing microsegment
@@ -4300,6 +4425,72 @@ class Engine(object):
 
         return [stk_cost_dat_key, stk_cost_dat_key_alt]
 
+    def find_multi_anchor_join_keys(self, m, mseg_key, ctb_dict):
+        """Return resolved multi-fuel heating anchor keys when a linked segment spans >1 fuel."""
+        if not (isinstance(getattr(m, "end_use", None), dict) and len(m.end_use) > 1 and
+                "demand" not in mseg_key and "heating" in m.end_use.get("primary", []) and
+                "heating" not in mseg_key and
+                isinstance(getattr(m, "fuel_type", {}).get("primary"), list) and
+                len([f for f in m.fuel_type["primary"] if f != "electricity"]) > 1 and
+                any([x in mseg_key for x in [
+                    "single family home", "mobile home", "multi family home"]]) and
+                (any([x in mseg_key for x in ["central AC", "room AC"]]) or
+                 "cooling" not in mseg_key) and
+                "resistance heat" not in m.technology.get("primary", [])):
+            return None
+
+        key_list = list(_literal_eval_cached(mseg_key))
+        exog_prefixes = (
+            "fossil_base_exog-", "fossil_switch_exog-",
+            "elec_base_exog-", "elec_switch_exog-")
+        if key_list[-2] is not None and "-" in key_list[-2]:
+            if key_list[-2].startswith(exog_prefixes):
+                tch_apnd = "-" + key_list[-2].replace("-", "", 1)
+            else:
+                try:
+                    panel_info = [
+                        x for x in ["-manage", "-no panel"] if x in key_list[-2]][0]
+                    tch_apnd = panel_info + "-" + key_list[-2].split("-")[-1]
+                except IndexError:
+                    tch_apnd = "-" + key_list[-2].split("-")[-1]
+        else:
+            tch_apnd = ""
+
+        key_list[4] = "heating"
+        if "supply" not in key_list:
+            key_list = key_list[:5] + ["supply"] + key_list[5:]
+
+        tech_search = [x for x in [
+            "furnace (NG)", "boiler (NG)", "furnace (distillate)",
+            "boiler (distillate)", "furnace (LPG)", "stove (wood)"]
+            if x in m.technology.get("primary", [])]
+        if len(tech_search) <= 1:
+            return None
+
+        resolved = []
+        for ht_tech in tech_search:
+            kl = key_list[:]
+            kl[-2] = ht_tech
+            if "NG" in ht_tech:
+                kl[3] = "natural gas"
+            elif "distillate" in ht_tech:
+                kl[3] = "distillate"
+            elif any([x in ht_tech for x in ["LPG", "kerosene", "wood"]]):
+                kl[3] = "other fuel"
+            else:
+                kl[3] = "electricity"
+            k0 = str(tuple(kl))
+            if k0 in ctb_dict:
+                resolved.append(k0)
+            elif tch_apnd:
+                kl_alt = kl[:]
+                kl_alt[-2] = ht_tech + tch_apnd
+                k1 = str(tuple(kl_alt))
+                if k1 in ctb_dict:
+                    resolved.append(k1)
+
+        return resolved if len(resolved) > 1 else None
+
     def compete_adj_dicts(self, m, mseg_key, adopt_scheme, stk_cost_dat_keys):
         """Set the initial measure market data needed to adjust for overlaps.
 
@@ -4389,7 +4580,7 @@ class Engine(object):
                                     "coal", "kerosene"]])):
                                 _out_fuel_save = f[0]
                             elif f[0] == "Distillate/Other" and (
-                                    key_list[2] == "unspecified"):
+                                    key_list[2] in self.handyvars.com_bldg_types):
                                 _out_fuel_save = f[0]
                             elif f[0] == "Biomass" and (
                                 key_list[-2] is not None and "wood" in
@@ -4426,7 +4617,7 @@ class Engine(object):
                                     "coal", "kerosene"]])):
                                 out_fuel_gain = f[0]
                             elif f[0] == "Distillate/Other" and (
-                                    key_list[2] == "unspecified"):
+                                    key_list[2] in self.handyvars.com_bldg_types):
                                 out_fuel_gain = f[0]
                             elif f[0] == "Biomass" and (
                                 key_list[-2] is not None and "wood" in
@@ -4659,22 +4850,32 @@ class Engine(object):
 
         # Handle case where data are keyed in with additional tech. information
         # that distinguishes segments with exogenous switching rates and
-        # specifics heating/cooling pairs (use alternate data key from above)
-        try:
-            adj_stk_trk = m.markets[adopt_scheme]["uncompeted"]["mseg_adjust"][
-                "contributing mseg keys and values"][stk_cost_dat_keys[0]]["stock"]
-        except KeyError:
+        # specifics heating/cooling pairs (use alternate data key from above),
+        # and pool across anchor heating fuels when a measure spans multiple fossil fuels
+        ctb_dict = m.markets[adopt_scheme]["uncompeted"]["mseg_adjust"][
+            "contributing mseg keys and values"]
+        multi_keys = self.find_multi_anchor_join_keys(m, mseg_key, ctb_dict)
+        if multi_keys is not None:
+            adj_stk_trk = {
+                tot_comp: {
+                    all_meas: {
+                        yr: sum(ctb_dict[k]["stock"][tot_comp][all_meas][yr]
+                                for k in multi_keys)
+                        for yr in self.handyvars.aeo_years}
+                    for all_meas in ["all", "measure"]}
+                for tot_comp in ["total", "competed"]}
+        else:
             try:
-                adj_stk_trk = m.markets[adopt_scheme]["uncompeted"][
-                    "mseg_adjust"]["contributing mseg keys and values"][
-                    stk_cost_dat_keys[1]]["stock"]
+                adj_stk_trk = ctb_dict[stk_cost_dat_keys[0]]["stock"]
             except KeyError:
-                # Handle case where expected microsegment stock data to be
-                # linked to the stock turnover calculations for the current
-                # microsegment is not available; key in stock data with the
-                # current microsegment stock info.
-                adj_stk_trk = m.markets[adopt_scheme]["uncompeted"]["mseg_adjust"][
-                    "contributing mseg keys and values"][mseg_key]["stock"]
+                try:
+                    adj_stk_trk = ctb_dict[stk_cost_dat_keys[1]]["stock"]
+                except KeyError:
+                    # Handle case where expected microsegment stock data to be
+                    # linked to the stock turnover calculations for the current
+                    # microsegment is not available; key in stock data with the
+                    # current microsegment stock info.
+                    adj_stk_trk = ctb_dict[mseg_key]["stock"]
 
         # Set total-baseline and competed-baseline contributing microsegment
         # stock/energy/carbon/cost totals to be updated in the
@@ -5474,29 +5675,16 @@ class Engine(object):
 
         # If applicable, update fuel/tech conversions shares after competition
         if self.opts.write_elec_conv_fracs and adopt_scheme == "Max adoption potential" and any([
-                x in mseg_key for x in self.handyvars.conversion_eus]):
+                x in mseg_key for x in self.handyvars.conversion_eus + ["unspecified"]]):
             # Determine whether current measure converts baseline equipment fuel to electricity
             # and/or otherwise changes tech type (e.g., electric resistance to HPs). Note:
             # technically this would register switch away from electric fuel as well, were that
             # specified
             conversion = (measure.fuel_switch_to == "electricity" or (
                 measure.tech_switch_to not in [None, "NA", "same", "NGHP"]))
-            # Find and set region, fuel, end use, and vintage for current mseg
-            key_list = list(_literal_eval_cached(mseg_key))
-            reg, base_fuel, eu, vint = [key_list[1], key_list[3], key_list[4], key_list[-1]]
-            # Ensure that the mseg end use name is in the conversion end uses
-            # (handles potential erroneous match of "heating" in secondary heating)
-            if eu in self.handyvars.conversion_eus:
-                # Convert base fuel to fuel types used in output breakouts, which also serve as the
-                # fuel type breakouts for the conversion fractions
-                base_fuel_out = [x[0] for x in self.handyvars.out_break_fuels.items()
-                                 if base_fuel in x[1]][0].lower()
-                # Find higher-level residential vs. commercial building type for current mseg
-                if any([x in mseg_key for x in [
-                        "single family home", "mobile home", "multi family home"]]):
-                    bldg_type = "residential"
-                else:
-                    bldg_type = "commercial"
+            info = self._conv_mseg_info(list(_literal_eval_cached(mseg_key)))
+            if info is not None:
+                reg, bldg_type, base_fuel_out, eu, vint = info
                 # Update conversion numbers for total and competed stock
                 for c_typ in ["total", "competed"]:
                     # If applicable, add to the total converted equipment numbers

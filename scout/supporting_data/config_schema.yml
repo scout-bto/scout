@@ -136,6 +136,17 @@ properties:
             type: boolean
             default: false
             description: Only relevant to Guidehouse scenarios. If true, assume all retrofits convert to heat pumps/electric alternative, otherwise, retrofits are subject to the same external heat pump conversion rates assumed for new/replacement decisions. Only applicable if `exog_hp_rate_scenario` and `retrofit_type` are defined.
+          exog_hp_end_uses:
+            type: ["array", "null"]
+            default: null
+            items:
+              type: "string"
+              enum: [heating, water heating, drying, cooking, other]
+            description: Optional subset of conversion end uses to apply exogenous conversion rates to (e.g., [heating]). If null or omitted, exogenous rates apply to all supported conversion end uses.
+          fossil_only:
+            type: boolean
+            default: false
+            description: If true, apply exogenous conversion rates only to fossil fuel-switching segments (excluding electric resistance-to-HP technology switching).
 
       alt_ref_carb:
         type: ["string", "null"]

@@ -919,3 +919,256 @@ def test_overrides(test_data):
 
     for elem2 in range(0, len(warnings_wrong_name_measure)):
         assert warnings_wrong_name_measure[elem2] == warnings_check
+
+
+def test_exog_hp_rate_non_switching_uses_submarket_turnover(test_data):
+    """Non-switching exog_hp_rates measures use normal submarket turnover, not 100% Year-1."""
+    base_dir = os.getcwd()
+    opts_dict = NullOpts().opts_dict
+    hv = test_data["handyvars"]
+    hf = test_data["handyfiles"]
+    opts = test_data["opts"]
+    hv.aeo_years = ["2009", "2010", "2011"]
+
+    hp_rate = {
+        "total": {"2009": 0.2, "2010": 0.3, "2011": 0.4},
+        "competed": {"2009": 0.2, "2010": 0.3, "2011": 0.4},
+    }
+    mskeys_exist = (
+        "primary", "AIA_CZ1", "single family home", "natural gas",
+        "heating", "supply", "furnace (NG)", "existing",
+    )
+
+    def _run_meas(fuel_switch_to):
+        spec = {
+            "name": f"exog test {fuel_switch_to}",
+            "active": 1,
+            "market_entry_year": 2009,
+            "market_exit_year": 2012,
+            "market_scaling_fractions": None,
+            "market_scaling_fractions_source": None,
+            "measure_type": "full service",
+            "structure_type": ["existing"],
+            "climate_zone": ["AIA_CZ1"],
+            "bldg_type": ["single family home"],
+            "fuel_type": {"primary": ["natural gas"], "secondary": None},
+            "fuel_switch_to": fuel_switch_to,
+            "end_use": {"primary": ["heating"], "secondary": None},
+            "technology": {"primary": ["furnace (NG)"], "secondary": None},
+            "retro_rate": 0.0,
+        }
+        m = Measure(base_dir, hv, hf, opts_dict, **spec)
+        m.market_entry_year = 2009
+        m.market_exit_year = 2012
+        return m.partition_microsegment(
+            "Max adoption potential",
+            None,
+            mskeys_exist,
+            "",
+            "residential",
+            0,
+            1,
+            {"annual new": {"2009": 0, "2010": 0, "2011": 0},
+             "total new": {"2009": 0, "2010": 0, "2011": 0}},
+            {"2009": 100.0, "2010": 100.0, "2011": 100.0},
+            test_data["ok_energy_in"],
+            test_data["ok_carb_in"],
+            None,
+            None,
+            test_data["ok_base_cost_in"],
+            test_data["ok_cost_meas_in"],
+            test_data["ok_cost_energy_base_in"],
+            test_data["ok_cost_energy_meas_in"],
+            test_data["ok_relperf_in"],
+            {"2009": 10, "2010": 10, "2011": 10},
+            10,
+            test_data["ok_ssconv_base_in"],
+            test_data["ok_ssconv_meas_in"],
+            test_data["ok_carbint_base_in"],
+            test_data["ok_carbint_meas_in"],
+            False,
+            test_data["ok_tsv_scale_fracs_in"],
+            None,
+            opts,
+            contrib_mseg_key="",
+            ctrb_ms_pkg_prep=[],
+            hp_rate=hp_rate,
+            retro_rate_mseg={"2009": 0.0, "2010": 0.0, "2011": 0.0},
+            calc_sect_shapes="",
+            lkg_fmeth_base=None,
+            lkg_fmeth_meas=None,
+            warn_list=[],
+        )
+
+    out_stay = _run_meas(None)
+    out_sw = _run_meas("electricity")
+    stock_total_stay, stock_compete_stay = out_stay[0], out_stay[11]
+    stock_total_sw, stock_compete_sw = out_sw[0], out_sw[11]
+
+    # Switching measure gets 20% of 100 = 20 units in 2009 (100% of Year-1 converted stock),
+    # and incremental +10 units in 2010
+    assert round(stock_total_sw["2009"], 6) == 20.0
+    assert round(stock_compete_sw["2009"], 6) == 20.0
+    assert round(stock_total_sw["2010"], 6) == 30.0
+    assert round(stock_compete_sw["2010"], 6) == 10.0
+
+    # Non-switching measure gets remaining (1 - 0.2) * 100 = 80 total units in 2009, with ONLY
+    # 1/lifetime (1/10 = 10%) competed in 2009 (8.0 units, NOT all 80.0 units!)
+    assert round(stock_total_stay["2009"], 6) == 80.0
+    assert round(stock_compete_stay["2009"], 6) == 8.0
+    assert round(stock_total_stay["2010"], 6) == 70.0
+    assert round(stock_compete_stay["2010"], 6) == 7.0
+
+
+def test_multi_fuel_heating_anchor_pools_oil_and_propane_onto_cooling(test_data):
+    """Multi-fuel (distillate + LPG) measures apply separate hp_rates and pool onto cooling."""
+    base_dir = os.getcwd()
+    opts_dict = NullOpts().opts_dict
+    hv = test_data["handyvars"]
+    hf = test_data["handyfiles"]
+    opts = test_data["opts"]
+    hv.aeo_years = ["2009", "2010", "2011"]
+
+    spec = {
+        "name": "(R) ESTAR HP Pt. FS (Oth. Fs. Frn.)",
+        "active": 1,
+        "market_entry_year": 2009,
+        "market_exit_year": 2012,
+        "market_scaling_fractions": None,
+        "market_scaling_fractions_source": None,
+        "measure_type": "full service",
+        "structure_type": ["existing"],
+        "climate_zone": ["AIA_CZ1"],
+        "bldg_type": ["single family home"],
+        "fuel_type": {"primary": ["electricity", "distillate", "other fuel"], "secondary": None},
+        "fuel_switch_to": "electricity",
+        "htcl_tech_link": "furnace (distillate)",
+        "end_use": {"primary": ["heating", "cooling"], "secondary": None},
+        "technology": {
+            "primary": ["furnace (distillate)", "furnace (LPG)", "central AC"],
+            "secondary": None,
+        },
+        "retro_rate": 0.0,
+    }
+    m = Measure(base_dir, hv, hf, opts_dict, **spec)
+    m.market_entry_year = 2009
+    m.market_exit_year = 2012
+    m.linked_htcl_tover = True
+    m.linked_htcl_tover_anchor_eu = "heating"
+    m.linked_htcl_tover_anchor_tech = "furnace (distillate)"
+    m.linked_htcl_tover_anchor_techs = ["furnace (distillate)", "furnace (LPG)"]
+    m.linked_htcl_tover_linked_tech = "central AC"
+
+    sch = "Max adoption potential"
+    m.markets[sch]["mseg_adjust"]["paired heat/cool mseg adjustments"] = {
+        "original total stock": {},
+        "adjusted total stock": {},
+        "original competed stock": {},
+        "adjusted competed stock": {},
+        "cumulative captured stock": {},
+        "cumulative competed stock": {},
+        "heat pump conversions": {},
+        "linked cost adjustments": {},
+    }
+
+    def _part(mskeys, stock_val, hp_r):
+        stk_in = {yr: stock_val for yr in hv.aeo_years}
+        return m.partition_microsegment(
+            sch,
+            None,
+            mskeys,
+            "",
+            "residential",
+            0,
+            1,
+            {"annual new": {"2009": 0, "2010": 0, "2011": 0},
+             "total new": {"2009": 0, "2010": 0, "2011": 0}},
+            stk_in,
+            test_data["ok_energy_in"],
+            test_data["ok_carb_in"],
+            None,
+            None,
+            test_data["ok_base_cost_in"],
+            test_data["ok_cost_meas_in"],
+            test_data["ok_cost_energy_base_in"],
+            test_data["ok_cost_energy_meas_in"],
+            test_data["ok_relperf_in"],
+            {"2009": 10, "2010": 10, "2011": 10},
+            10,
+            test_data["ok_ssconv_base_in"],
+            test_data["ok_ssconv_meas_in"],
+            test_data["ok_carbint_base_in"],
+            test_data["ok_carbint_meas_in"],
+            False,
+            test_data["ok_tsv_scale_fracs_in"],
+            None,
+            opts,
+            contrib_mseg_key="",
+            ctrb_ms_pkg_prep=[],
+            hp_rate=hp_r,
+            retro_rate_mseg={"2009": 0.0, "2010": 0.0, "2011": 0.0},
+            calc_sect_shapes="",
+            lkg_fmeth_base=None,
+            lkg_fmeth_meas=None,
+            warn_list=[],
+        )
+
+    hp_oil = {
+        "total": {"2009": 0.1, "2010": 0.1, "2011": 0.1},
+        "competed": {"2009": 0.1, "2010": 0.1, "2011": 0.1},
+    }
+    hp_lpg = {
+        "total": {"2009": 0.5, "2010": 0.5, "2011": 0.5},
+        "competed": {"2009": 0.5, "2010": 0.5, "2011": 0.5},
+    }
+
+    # Case A: 10 oil furnaces (10% converted = 1) + 40 LPG furnaces (50% converted = 20)
+    out_oil = _part(
+        ("primary", "AIA_CZ1", "single family home", "distillate",
+         "heating", "supply", "furnace (distillate)", "existing"),
+        10.0, hp_oil,
+    )
+    out_lpg = _part(
+        ("primary", "AIA_CZ1", "single family home", "other fuel",
+         "heating", "supply", "furnace (LPG)", "existing"),
+        40.0, hp_lpg,
+    )
+    out_cac = _part(
+        ("primary", "AIA_CZ1", "single family home", "electricity",
+         "cooling", "supply", "central AC", "existing"),
+        50.0, "linked",
+    )
+
+    assert round(out_oil[0]["2009"], 6) == 1.0
+    # LPG uses its own 0.5 rate (20.0 units), NOT oil's 0.1 rate (4.0 units)
+    assert round(out_lpg[0]["2009"], 6) == 20.0
+    # Paired CAC gets pooled share (1 + 20) / (10 + 40) = 21/50 * 50 = 21.0 units
+    assert round(out_cac[0]["2009"], 6) == 21.0
+
+    # Case B: Zero oil furnaces (like AZ) + 40 LPG furnaces -> paired CAC gets 0.5 * 40 = 20.0
+    m.markets[sch]["mseg_adjust"]["paired heat/cool mseg adjustments"] = {
+        "original total stock": {},
+        "adjusted total stock": {},
+        "original competed stock": {},
+        "adjusted competed stock": {},
+        "cumulative captured stock": {},
+        "cumulative competed stock": {},
+        "heat pump conversions": {},
+        "linked cost adjustments": {},
+    }
+    _part(
+        ("primary", "AIA_CZ1", "single family home", "distillate",
+         "heating", "supply", "furnace (distillate)", "existing"),
+        0.0, {k: {yr: 0.0 for yr in hv.aeo_years} for k in ["total", "competed"]},
+    )
+    _part(
+        ("primary", "AIA_CZ1", "single family home", "other fuel",
+         "heating", "supply", "furnace (LPG)", "existing"),
+        40.0, hp_lpg,
+    )
+    out_cac_zero_oil = _part(
+        ("primary", "AIA_CZ1", "single family home", "electricity",
+         "cooling", "supply", "central AC", "existing"),
+        40.0, None,
+    )
+    assert round(out_cac_zero_oil[0]["2009"], 6) == 20.0

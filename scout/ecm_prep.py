@@ -456,6 +456,8 @@ class ECMPrepHelper:
                 del m.linked_htcl_tover
                 del m.linked_htcl_tover_anchor_eu
                 del m.linked_htcl_tover_anchor_tech
+                if hasattr(m, "linked_htcl_tover_anchor_techs"):
+                    del m.linked_htcl_tover_anchor_techs
                 del m.linked_htcl_tover_linked_tech
                 # If backup fuel fraction data exist (will be dataframe), convert to simple flag for
                 # JSON write-out and subsequent use in run
@@ -667,8 +669,8 @@ class Measure(object):
         except AttributeError:
             self.htcl_tech_link = ""
         self.linked_htcl_tover, self.linked_htcl_tover_anchor_eu, \
-            self.linked_htcl_tover_anchor_tech, self.linked_htcl_tover_linked_tech = (
-                None for n in range(4))
+            self.linked_htcl_tover_anchor_tech, self.linked_htcl_tover_anchor_techs, \
+            self.linked_htcl_tover_linked_tech = (None for n in range(5))
         # Determine whether the measure replaces technologies pertaining to
         # the supply or the demand of energy services
         self.technology_type = None
@@ -1344,6 +1346,7 @@ class Measure(object):
                 self.linked_htcl_tover_anchor_eu = "cooling"
             if dmd_meas:
                 self.linked_htcl_tover_anchor_tech = self.technology["primary"][0]
+                self.linked_htcl_tover_anchor_techs = [self.linked_htcl_tover_anchor_tech]
                 self.linked_htcl_tover_linked_tech = "all"
             else:
                 try:
@@ -1353,12 +1356,23 @@ class Measure(object):
                     # the anchor end use set in UsefulVars class earlier)
                     linked_htcl_tover_anchor_tech_list = self.handyvars.htcl_anchor_tech_opts[
                         bldg_sect][self.linked_htcl_tover_anchor_eu]
-                    # Find the first in the ordered list of candidate technologies
-                    # that the measure applies to, use as anchor for linked
-                    # heating/cooling mseg turnover and switching calculations
-                    self.linked_htcl_tover_anchor_tech = [
+                    # Find the candidate technologies that the measure applies to; use the first as
+                    # primary anchor tech, and when a heating-anchored measure spans multiple
+                    # non-electric heating fuels (e.g., distillate + LPG), retain all matching
+                    # non-HP heating anchor technologies so their turnover pools onto paired cooling
+                    anchor_matches = [
                         x for x in linked_htcl_tover_anchor_tech_list if x in
-                        self.technology["primary"]][0]
+                        self.technology["primary"]]
+                    self.linked_htcl_tover_anchor_tech = anchor_matches[0]
+                    if (self.linked_htcl_tover_anchor_eu == "heating" and
+                            isinstance(self.fuel_type["primary"], list) and
+                            len([f for f in self.fuel_type["primary"] if f != "electricity"]) > 1):
+                        non_hp_anchors = [x for x in anchor_matches if "HP" not in x]
+                        self.linked_htcl_tover_anchor_techs = (
+                            non_hp_anchors if non_hp_anchors else
+                            [self.linked_htcl_tover_anchor_tech])
+                    else:
+                        self.linked_htcl_tover_anchor_techs = [self.linked_htcl_tover_anchor_tech]
                 except IndexError:
                     # Print warning if no anchor end use technology to link heating/cooling segments
                     # could be determined; continue calculations without any links
@@ -1455,9 +1469,10 @@ class Measure(object):
         if self.linked_htcl_tover:
             # Register initial length of ms_iterable for check
             iter_len_check = len(ms_iterable)
-            # Set anchor tech + any variants of the tech name to indicate different panel upgrade
+            # Set anchor tech(s) + any variants of the tech name to indicate different panel upgrade
             # requirements)
-            anchor_tech_w_alts = [self.linked_htcl_tover_anchor_tech] + \
+            anchor_tech_w_alts = list(
+                self.linked_htcl_tover_anchor_techs or [self.linked_htcl_tover_anchor_tech]) + \
                 linked_htcl_tover_anchor_tech_alts
             # Find subset of iterable with msegs that apply to the anchor
             # end use and technology
@@ -2679,24 +2694,46 @@ class Measure(object):
                         no_stk_mseg = ""
 
                 # Flag whether exogenous HP rates apply to current mseg.
-                # Assume only heating, secondary heating, water heating, and cooking
-                # end uses are covered by these exogenous rates; do
-                # not apply rates to wood stoves; and ensure that these rates
-                # are only assessed for equipment microsegments (e.g., they do
-                # not apply to envelope component heating energy msegs); are
-                # only assessed for switching to HPs or the non-switching
-                # alternative (e.g., are not assessed for like-for-like HP
-                # replacements); non-HP equipment microsegments that
-                # are linked with the heating microsegments turnover/switching
-                # are also subject to the rates; set to None otherwise
+                # Assume only heating, secondary heating, water heating, drying,
+                # cooking, and other/unspecified end uses (or user-restricted
+                # subset via exog_hp_end_uses) are covered by these exogenous
+                # rates; do not apply rates to wood stoves or freezers; ensure
+                # that these rates are only assessed for equipment microsegments
+                # (e.g., they do not apply to envelope component heating energy
+                # msegs); are only assessed for switching to HPs or the
+                # non-switching alternative (e.g., are not assessed for
+                # like-for-like HP replacements); non-HP equipment microsegments
+                # that are linked with the heating microsegments turnover/
+                # switching are also subject to the rates; and optionally
+                # restrict to fossil-fueled segments when fossil_only is set.
+                exog_eus = getattr(opts, "exog_hp_end_uses", None)
+                fossil_only = getattr(opts, "fossil_only", False)
+                is_lnkd_non_anchor = (
+                    self.linked_htcl_tover and
+                    self.linked_htcl_tover_anchor_eu == "heating" and
+                    mskeys[4] != self.linked_htcl_tover_anchor_eu)
+                if mskeys[4] == "other" and mskeys[5] == "freezers":
+                    mseg_conv_eu = None
+                elif mskeys[4] in ["heating", "secondary heating"] or is_lnkd_non_anchor:
+                    mseg_conv_eu = "heating"
+                elif mskeys[4] in ["other", "unspecified"]:
+                    mseg_conv_eu = "other"
+                elif mskeys[4] in ["water heating", "drying", "cooking"]:
+                    mseg_conv_eu = mskeys[4]
+                else:
+                    mseg_conv_eu = None
+                eu_allowed = (
+                    mseg_conv_eu is not None and (not exog_eus or mseg_conv_eu in exog_eus))
+                if is_lnkd_non_anchor:
+                    fuel_allowed = (
+                        not fossil_only or any([
+                            f != "electricity" for f in self.fuel_type["primary"]]))
+                else:
+                    fuel_allowed = (not fossil_only or mskeys[3] != "electricity")
                 if (self.handyvars.hp_rates and "demand" not in mskeys) and \
                     ("stove (wood)" not in self.technology["primary"]) and \
-                    (mskeys[-2] is None or "HP" not in mskeys[-2]) and (any([
-                        mskeys[4] == x for x in [
-                        "heating", "secondary heating", "water heating", "drying",
-                        "cooking", "other", "unspecified"]]) or (
-                            self.linked_htcl_tover and
-                            self.linked_htcl_tover_anchor_eu == "heating")):
+                    (mskeys[-2] is None or "HP" not in mskeys[-2]) and \
+                        eu_allowed and fuel_allowed:
                     hp_rate_flag = True
                 else:
                     hp_rate_flag = ""
@@ -2761,10 +2798,11 @@ class Measure(object):
                     try:
                         contrib_mseg_key[-2] = contrib_mseg_key[-2] + "-" + \
                             comp_tag_exog + comp_tag_htcl_pair
-                    # Handle Nonetype on technology
+                    # Handle Nonetype on technology; place dash first so downstream split("-")[-1]
+                    # preserves both comp_tag_exog and comp_tag_htcl_pair
                     except TypeError:
                         contrib_mseg_key[-2] = \
-                            comp_tag_exog + "-" + comp_tag_htcl_pair
+                            "-" + comp_tag_exog + comp_tag_htcl_pair
                     contrib_mseg_key = tuple(contrib_mseg_key)
 
                 # If applicable, determine the rate of conversion from baseline
@@ -2864,11 +2902,28 @@ class Measure(object):
                             hp_rate = {out_typ: hp_rate_in[out_typ][mskeys[1]] for
                                        out_typ in hp_rate_in.keys()}
                             try:
-                                # Assume rates are reported by detailed fuel type first
-                                fuel_detail, fuel_simple = [
-                                    [x[0].lower() for x in y.items() if mskeys[3] in x[1]][0]
-                                    for y in [self.handyvars.detailed_fuel_map,
-                                              self.handyvars.simple_fuel_map]]
+                                # Assume rates are reported by detailed fuel type first;
+                                # disambiguate 'other fuel' across coal/kerosene, commercial
+                                # other fuel, wood, and residential propane consistently with
+                                # breakout_mseg
+                                if mskeys[3] == "other fuel":
+                                    if mskeys[-2] is not None and any([
+                                            x in mskeys[-2] for x in ["coal", "kerosene"]]):
+                                        fuel_detail = "distillate/other"
+                                    elif bldg_sect == "commercial":
+                                        fuel_detail = "distillate/other"
+                                    elif mskeys[-2] is not None and "wood" in mskeys[-2]:
+                                        fuel_detail = "biomass"
+                                    else:
+                                        fuel_detail = "propane"
+                                else:
+                                    fuel_detail = [
+                                        x[0].lower() for x in
+                                        self.handyvars.detailed_fuel_map.items()
+                                        if mskeys[3] in x[1]][0]
+                                fuel_simple = [
+                                    x[0].lower() for x in self.handyvars.simple_fuel_map.items()
+                                    if mskeys[3] in x[1]][0]
                                 # Key in data by output type, region, bldg. type, fuel, end use,
                                 # and vintage. Handle reporting of conversion rates using both
                                 # detailed and simple/higher-level fuel type breakouts
@@ -7462,10 +7517,15 @@ class Measure(object):
             # Set secondary adjustment key to None
             secnd_mseg_adjkey = None
             # Determine whether currently looped through mseg tech. serves as anchor tech for
-            # linked turnover/switching calcs. across measure. Account for cases where info. about
-            # need to upgrade electrical panel is appended to the technology information
+            # linked turnover/switching calcs. across measure. Account for multi-fuel heating
+            # anchors and cases where panel upgrade info is appended to the technology information
+            anchor_tech_list = (
+                self.linked_htcl_tover_anchor_techs
+                if getattr(self, "linked_htcl_tover_anchor_techs", None)
+                else [self.linked_htcl_tover_anchor_tech])
             linked_htcl_tover_anchor_tech = (
-                mskeys[-2] is not None and self.linked_htcl_tover_anchor_tech in mskeys[-2])
+                mskeys[-2] is not None and
+                any([t in mskeys[-2] for t in anchor_tech_list if t is not None]))
             if mskeys[-2] and any([x in mskeys[-2] for x in self.handyvars.alt_panel_names]):
                 # Pull out appended tech information to indicate alternate panel upgrade outcome
                 append_tech = mskeys[-2].split("-")[-1]
@@ -8228,32 +8288,28 @@ class Measure(object):
             # rates of another mseg that have already been determined
             elif not diffuse_frac_linked and hp_rate and mskeys[0] == "primary" and all([
                     x in hp_rate.keys() for x in ["total", "competed"]]):
+                is_exog_switch = (
+                    self.fuel_switch_to == "electricity" or (
+                        self.tech_switch_to not in [None, "NA", "same", "NGHP"]))
                 # Case where measure is switching away from baseline; use conversion rate directly
-                if (self.fuel_switch_to == "electricity" or (
-                        self.tech_switch_to not in [None, "NA", "same", "NGHP"])):
-                    diffuse_frac = hp_rate["total"][yr]
-                # Case where measure stays with baseline tech.; use inverse of conversion rate
-                else:
-                    diffuse_frac = (1 - hp_rate["total"][yr])
-                # Multiply diffusion fractions calculated above
-                # (to represent exogenous HP switching rates, if applicable)
-                # by further fraction to represent slow diffusion of info.
-                # for emerging technologies
-                diffuse_frac *= years_diff_fraction_dictionary[yr]
-                # Define competed stock in each year as the percentage of total converted stock
-                # that is added incrementally in each year
-                # Set total converted stock
-                stock_total_converted_yr = stock_total_sbmkt[yr] * hp_rate["total"][yr]
-                # Find portion of total converted stock that occurs in each year
-                if yr == self.handyvars.aeo_years[0]:
-                    comp_frac_diffuse = 1
-                else:
-                    if stock_total_converted_yr != 0:
+                if is_exog_switch:
+                    diffuse_frac = hp_rate["total"][yr] * years_diff_fraction_dictionary[yr]
+                    # Define competed stock in each year as the percentage of total converted stock
+                    # that is added incrementally in each year
+                    stock_total_converted_yr = stock_total_sbmkt[yr] * hp_rate["total"][yr]
+                    if yr == self.handyvars.aeo_years[0]:
+                        comp_frac_diffuse = 1
+                    elif stock_total_converted_yr != 0:
                         comp_frac_diffuse = (
                             stock_total_converted_yr - stock_total_meas[str(int(yr) - 1)]) / \
                             stock_total_converted_yr
                     else:
                         comp_frac_diffuse = 0
+                # Case where measure stays with baseline tech.; use inverse of conversion rate and
+                # normal annual submarket equipment turnover rate
+                else:
+                    diffuse_frac = (1 - hp_rate["total"][yr]) * years_diff_fraction_dictionary[yr]
+                    comp_frac_diffuse = comp_frac_sbmkt
             # All other measure diffusion cases where diffusion scaling and
             # competed diffusion fractions were not already calculated
             elif not diffuse_frac_linked:
