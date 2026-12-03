@@ -23,7 +23,7 @@ The :ref:`json-schema` should always be in your back pocket as a reference. This
 
 The example in this tutorial will demonstrate how to write new ECMs so that they will be compliant with all relevant formatting requirements and provide the :ref:`needed information <ecm-contents>` about a technology in the structure expected by the Scout analysis engine. This example is intentionally plain to illustrate the basic features of an ECM definition and is *not* an exhaustive description of all of the detailed options available to specify an ECM. These additional options are presented in the :ref:`ecm-features` section, and the :ref:`json-schema` has detailed specifications for each field in an ECM definition. In addition, this tutorial includes information about how to :ref:`edit existing ECMs <editing-ecms>` and :ref:`define package ECMs <package-ecms>`.
 
-As a starting point for writing new ECMs, an empty ECM definition file is available for :download:`download </examples/blank_ecm.json>`. Reference versions of the tutorial ECMs are also provided for download to check one's own work following completion of the examples.
+As a starting point for writing new ECMs, an empty ECM definition file is available for :download:`download </examples/blank_ecm.json>`. Reference versions of the tutorial ECMs are also provided for download to check one's own work following completion of the examples. To create or update many ECMs at once, they can instead be described in a spreadsheet and converted to JSON files, as described in :ref:`ecm-spreadsheet`.
 
 Each new ECM created should be saved in a separate file. To add new or edited ECMs to the analysis, the files should be placed in the |html-filepath| ./ecm_definitions |html-fp-end| directory, or in a :ref:`directory specified by the user <opts_specify_ecm>`. Further details regarding where ECM definitions should be saved and how to ensure that they are included in new analyses are included in :ref:`Tutorial 3 <tuts-3>`.
 
@@ -1251,6 +1251,167 @@ All of the intended packages should be specified in the |html-filepath| package_
            "year": "2016",
            "pages": "82",
            "URL": "http://buildings.energy.gov/"}]}}}]
+
+
+.. _ecm-spreadsheet:
+
+Creating ECMs from a spreadsheet
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When many ECMs are created or updated at once, it can be easier to describe them in a spreadsheet than to edit each JSON file by hand. Each row of the spreadsheet describes one ECM, and the |html-filepath| meas_pkg_gen.py\ |html-fp-end| script in the repository root converts the rows into ECM definition JSON files. Package ECMs can be described in the same way.
+
+The spreadsheets that the script reads are in the |html-filepath| ./ecm_definitions/meas_pkg_gen_io/inputs |html-fp-end| folder: |html-filepath| meas_in.csv\ |html-fp-end| (:repo_file:`view on GitHub <ecm_definitions/meas_pkg_gen_io/inputs/meas_in.csv>`), with one row per ECM, and |html-filepath| pkg_in.csv\ |html-fp-end| (:repo_file:`view on GitHub <ecm_definitions/meas_pkg_gen_io/inputs/pkg_in.csv>`), with one row per package. They hold Scout's current ECMs and packages, so their rows also serve as examples to copy from; for instance, the ``(R) ESTAR HP FS (NG Furnace)`` row describes an air source heat pump that replaces a gas furnace, and the ``(R) ENERGY STAR Windows`` row describes a window ECM.
+
+The steps to create ECMs from a spreadsheet are:
+
+1. Open |html-filepath| meas_in.csv\ |html-fp-end| in Excel (or another spreadsheet program) and add or edit rows, one per ECM, following the column and value rules below. Edit |html-filepath| pkg_in.csv\ |html-fp-end| in the same way for packages.
+2. Save each file as "CSV UTF-8 (Comma delimited)", keeping its name and location. If you work in a separate workbook, save its ECM and package sheets to these two files. Save from the spreadsheet program rather than with a script, so that cells holding formulas (for example, ``=1-(397/510)``) are written as their values. The package file is optional.
+3. From the repository root, run ::
+
+      python meas_pkg_gen.py
+
+   The script writes one JSON file for every ECM in |html-filepath| meas_in.csv\ |html-fp-end|, named after the ECM's ``Name``, and a |html-filepath| package_ecms.json\ |html-fp-end| file with all of the packages to |html-filepath| ./ecm_definitions/meas_pkg_gen_io/outputs\ |html-fp-end|.
+4. Review the generated files, then copy them into |html-filepath| ./ecm_definitions |html-fp-end| (or the :ref:`directory specified by the user <opts_specify_ecm>`). If an ECM was renamed, delete the JSON file with its old name. Like all new and edited ECMs, the generated ECMs must then be prepared following the steps in :ref:`Tutorial 3 <tuts-3>`.
+
+.. tip::
+   The generator stops at the first value it cannot read and reports the column and the ECM, for example ``Error parsing 'Cost Source Details' for '(R) ENERGY STAR Windows'``. Running ``pytest tests/ecm_schema_test.py`` after copying the files into |html-filepath| ./ecm_definitions |html-fp-end| checks the generated ECMs against the ECM definition schema.
+
+.. _ecm-spreadsheet-columns:
+
+ECM spreadsheet columns
+***********************
+
+The first row of |html-filepath| meas_in.csv\ |html-fp-end| gives the column names, which must be spelled exactly as below. Columns can be in any order. Columns whose names are not listed are ignored, so they can be used for bookkeeping; the ``Category`` and ``Scenario(s)`` columns are examples. An empty cell, or a cell holding ``NA`` or ``null``, gives a ``null`` value in the JSON.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 26 46
+
+   * - Column
+     - ECM field
+     - Value
+   * - Name
+     - :ref:`json-name`
+     - Unique ECM name; also used as the JSON file name.
+   * - Description
+     - :ref:`json-_description`
+     - Free text.
+   * - Measure Type
+     - :ref:`json-measure_type`
+     - ``full service`` or ``add-on``.
+   * - Market Entry Year, Market Exit Year
+     - :ref:`json-market_entry_year`, :ref:`json-market_exit_year`
+     - Whole number (e.g., ``2026``), or empty.
+   * - Ref. Case Flag
+     - ``ref_case_flag``
+     - ``yes`` if the ECM represents the reference case technology, otherwise ``no`` or empty.
+   * - Minimum Efficiency Electric Flag
+     - ``min_eff_elec_flag``
+     - ``yes`` if the ECM represents a minimum efficiency electric technology, otherwise ``no`` or empty.
+   * - Region
+     - :ref:`json-climate_zone`
+     - One or more regions, e.g., ``all``.
+   * - Building Type
+     - :ref:`json-bldg_type`
+     - One or more building types, e.g., ``all residential``.
+   * - Building Vintage
+     - :ref:`json-structure_type`
+     - ``new``, ``existing``, or ``all``.
+   * - End Use
+     - :ref:`json-end_use`
+     - One or more end uses, e.g., ``heating; cooling``.
+   * - Baseline Fuel Type
+     - :ref:`json-fuel_type`
+     - One or more fuel types.
+   * - Switched to Fuel Type
+     - :ref:`json-fuel_switch_to`
+     - Fuel switched to, or empty if the ECM does not switch fuels.
+   * - Backup Fuel Fraction
+     - ``backup_fuel_fraction``
+     - For dual-fuel heat pumps, the name of the backup fuel data file (e.g., ``furnace_gas.csv``); otherwise empty.
+   * - Baseline Technology
+     - :ref:`json-technology`
+     - One or more technologies.
+   * - Baseline Heating and Cooling Technology Pair
+     - ``htcl_tech_link``
+     - For HVAC ECMs, the baseline heating and cooling pair in the form ``heating+cooling``, e.g., ``ng furnace+cac&rac``; otherwise empty.
+   * - Switched to Technology
+     - :ref:`json-tech_switch_to`
+     - Technology switched to, or empty.
+   * - Energy Performance, Performance Units
+     - :ref:`json-energy_efficiency`, :ref:`json-energy_efficiency_units`
+     - A value, or values broken out by region, end use, technology, etc. (see :ref:`ecm-spreadsheet-values`).
+   * - Installed Cost, Cost Units
+     - :ref:`json-installed_cost`, :ref:`json-cost_units`
+     - As above, e.g., ``new: 14055; existing: 14247`` and ``2023$/unit``.
+   * - Electrical Upgrade Costs
+     - ``add_elec_infr_cost``
+     - For electric ECMs, whether a panel upgrade and a 240V circuit are needed, e.g., ``panel: true; 240V circuit: false``; otherwise empty.
+   * - Lifetime, Lifetime Units
+     - :ref:`json-product_lifetime`, :ref:`json-product_lifetime_units`
+     - As above, e.g., ``15`` and ``years``.
+   * - Market Scaling Fraction
+     - :ref:`json-market_scaling_fractions`
+     - Fractions broken out by region and end use, or empty.
+   * - Performance / Cost / Lifetime / Market Scaling Source Notes
+     - ``notes`` under each ``..._source`` field
+     - Free text describing how the values were derived.
+   * - Performance / Cost / Lifetime / Market Scaling Source Details
+     - :ref:`json-source_data` under each ``..._source`` field
+     - Source citations (see :ref:`ecm-spreadsheet-sources`).
+   * - Author Details
+     - :ref:`json-_updated_by`
+     - ``name; organization; email``. The generator adds the time the file was written.
+
+The allowed regions, building types, fuel types, end uses, technologies, and units are the same as for ECMs written by hand; see :ref:`ecm-def-reference`.
+
+.. _ecm-spreadsheet-values:
+
+Entering values
+***************
+
+Cell values use semicolons (``;``) to separate items and colons (``:``) to nest values under keys.
+
+* **Single value**: a number or text, e.g., ``15`` or ``years``.
+* **List**: items separated by semicolons. ``heating; cooling; secondary heating`` becomes ``["heating", "cooling", "secondary heating"]``.
+* **Values broken out by key**: each entry is written as a key, a colon, and a value, and entries are separated by semicolons. Additional colons add further levels. For example, ``new: 14055; existing: 14247`` becomes ``{"new": 14055, "existing": 14247}``, and ::
+
+     cold climates:heating:2.79; cold climates:cooling:4.69; warm climates:heating:2.69; warm climates:cooling:4.69
+
+  becomes ::
+
+     {"cold climates": {"heating": 2.79, "cooling": 4.69},
+      "warm climates": {"heating": 2.69, "cooling": 4.69}}
+
+  Line breaks between entries are allowed, which keeps long values readable. Numbers are stored as numbers, ``true`` and ``false`` as booleans, and other text as text.
+
+.. note::
+   Because colons and semicolons have these meanings, do not use them inside a key or value in the value columns. In the Name, Description, and Source Notes columns, a semicolon splits the text into a list, so use commas instead unless a list is intended.
+
+.. _ecm-spreadsheet-sources:
+
+Sources and author
+******************
+
+Each Source Details cell gives a citation as five fields separated by semicolons, in the order title; author; year; pages; URL. Use ``NA`` for a field that does not apply. The year must be a whole number; pages can be a single page number or several separated by commas. For example: ::
+
+   Updated Buildings Sector Appliance and Equipment Costs and Efficiencies; U.S. Energy Information Administration; 2023; 39; https://www.eia.gov/analysis/studies/buildings/equipcosts/pdf/full.pdf
+
+To cite several sources, put each one on its own line in the cell (:kbd:`Alt+Enter` in Excel on Windows, :kbd:`Option+Return` on a Mac). A cell without semicolons is kept as plain text.
+
+The Author Details cell gives three fields separated by semicolons: name; organization; email.
+
+.. _ecm-spreadsheet-packages:
+
+Package spreadsheet columns
+***************************
+
+Each row of |html-filepath| pkg_in.csv\ |html-fp-end| describes one :ref:`package ECM <package-ecms>`:
+
+* **Name**: unique package name.
+* **Measures in Package**: the names of the ECMs in the package, each on its own line in the cell. The names must match the ECMs' ``Name`` values exactly.
+* **Additional Energy Savings** and **Additional Cost Reductions**: the package's ``energy savings increase`` and ``cost reduction`` benefits, as fractions, or empty if none.
+* **Energy Savings Source Notes / Details** and **Cost Reductions Source Notes / Details**: the sources of those benefits, entered as described above.
 
 
 .. _tuts-2:
