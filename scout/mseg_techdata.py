@@ -124,6 +124,9 @@ tech_eia_nonlt = {"ASHP": ["EIA_EQUIP", "ELEC_HP", "ELEC_HP2", "ELEC_HP4",
                                           "DIST_RAD4", "AFUE"],
                   "resistance heat": ["EIA_EQUIP", "ELEC_RAD", "ELEC_RAD2",
                                       "ELEC_RAD2", "AFUE"],
+                  # Note: EIA coded the typical tier as DIST_FA3 (with DIST_FA4
+                  # as high-efficiency) rather than FA2/FA4 in the AEO 2026 raw
+                  # rsmeqp.txt / rsmess.xlsx files.
                   "furnace (distillate)": ["EIA_EQUIP", "DIST_FA", "DIST_FA3",
                                            "DIST_FA4", "AFUE"],
                   "furnace (LPG)": ["EIA_EQUIP", "LPG_FA", "LPG_FA2",

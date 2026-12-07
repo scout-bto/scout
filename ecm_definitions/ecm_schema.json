@@ -89,7 +89,7 @@
         "ASHP", "GSHP", "resistance heat", 
         "NGHP", "boiler (NG)", "furnace (NG)",
         "boiler (distillate)", "furnace (distillate)", 
-        "furnace (LPG)", "furnace (kerosene)", "stove (wood)"
+        "furnace (LPG)", "stove (wood)"
       ]
     },
     "techResSecondaryHeatingEnum": {

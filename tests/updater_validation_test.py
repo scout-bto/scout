@@ -456,5 +456,57 @@ def test_abort_on_api_fetch_failures_noop_when_clean():
     converter.abort_on_api_fetch_failures()
 
 
+def test_updater_state_does_not_mutate_conv_emm():
+    from scout.config import FilePaths as fp
+
+    emm_path = fp.CONVERT_DATA / 'emm_region_emissions_prices.json'
+    conv_emm = json.loads(emm_path.read_text(encoding='utf-8'))
+    expected_emm_keys = set(conv_emm['CO2 intensity of electricity']['data'].keys())
+    expected_res_keys = set(
+        conv_emm['End-use electricity price']['data']['residential'].keys()
+    )
+    expected_com_keys = set(
+        conv_emm['End-use electricity price']['data']['commercial'].keys()
+    )
+
+    years = list(
+        next(iter(conv_emm['CO2 intensity of electricity']['data'].values())).keys()
+    )
+    conv_gas = {
+        'residential': {yr: 10.0 for yr in years},
+        'commercial': {yr: 8.0 for yr in years},
+    }
+    baseline_csv = sorted(
+        fp.CONVERT_DATA.glob('EIA_State_Emissions_Prices_Baselines_*.csv')
+    )[-1]
+
+    conv_state = converter.updater_state(
+        conv_emm,
+        years[0],
+        conv_gas,
+        state_baseline_file=str(baseline_csv),
+        no_prompt=True,
+    )
+
+    assert conv_state is not conv_emm
+    # Original EMM dict must retain EMM region keys and not gain state-only fields
+    assert set(conv_emm['CO2 intensity of electricity']['data'].keys()) == expected_emm_keys
+    assert (
+        set(conv_emm['End-use electricity price']['data']['residential'].keys())
+        == expected_res_keys
+    )
+    assert (
+        set(conv_emm['End-use electricity price']['data']['commercial'].keys())
+        == expected_com_keys
+    )
+    assert 'End-use gas price' not in conv_emm
+
+    # Returned state dict must contain state keys and gas price projections
+    state_keys = set(conv_state['CO2 intensity of electricity']['data'].keys())
+    assert state_keys != expected_emm_keys
+    assert {'CA', 'NY', 'TX'}.issubset(state_keys)
+    assert 'End-use gas price' in conv_state
+
+
 if __name__ == '__main__':
     raise SystemExit(pytest.main([str(Path(__file__))]))
