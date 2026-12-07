@@ -96,6 +96,17 @@ def test_tier_for_name(name, tier):
     assert pop.tier_for_name(name) == tier
 
 
+def test_keeps_eia_values_only_for_residential_electric_boilers():
+    assert pop.keeps_eia_values("(R) Ref. Case Elec. Boiler FS (NG Boiler)")
+    assert pop.keeps_eia_values(
+        "(R) Ref. Case Elec. Boiler FS (Other Fossil Boiler)")
+    # BTB has commercial electric boilers, so these still get proposals.
+    assert not pop.keeps_eia_values(
+        "(C) Ref. Case Elec. Boiler FS (NG Boiler)")
+    assert not pop.keeps_eia_values("(R) Ref. Case Resist. Heat")
+    assert not pop.keeps_eia_values(None)
+
+
 def test_sector_for_name():
     assert pop.sector_for_name("(R) Ref. Case ASHP") == "residential"
     assert pop.sector_for_name("(C) Ref. Case GSHP") == "commercial"

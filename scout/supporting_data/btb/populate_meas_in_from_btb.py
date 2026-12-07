@@ -308,6 +308,21 @@ EIA_COMMERCIAL_ELECTRIC_RANGE_COST = {
 BOILER_COST_KEYS = {"gas_boiler", "oil_boiler", "boiler (NG)",
                     "boiler (distillate)"}
 
+# BTB has no residential electric boiler (its electric boilers, IDs 21/22,
+# are commercial). Residential electric boiler rows would otherwise match
+# "resistance heat" to the electric resistance furnace (residential ID 90)
+# for performance and lifetime, and their "boiler (NG)"/"boiler
+# (distillate)" cost keys, which hold the electric boiler's cost, to the gas
+# or oil boiler's BTB cost. They keep their EIA values instead.
+_RES_ELEC_BOILER_NAME = re.compile(r"^\(R\).*\bElec\. Boiler\b")
+
+
+def keeps_eia_values(name):
+    """Whether the row is left entirely as-is, with no BTB proposals."""
+
+    return bool(_RES_ELEC_BOILER_NAME.search(str(name)))
+
+
 # Commercial rows representing a residential-type furnace in a commercial
 # setting say so in their cost notes; the commercial furnace tokens then take
 # the residential furnace's BTB entry (cost, performance and lifetime), with
@@ -1342,7 +1357,8 @@ def main():
 
     diff_rows = []
     for excel_row, (_, row) in enumerate(meas_in_df.iterrows(), start=2):
-        if _BREAKTHROUGH_NAME.search(str(row.get("Name"))):
+        if _BREAKTHROUGH_NAME.search(str(row.get("Name"))) or \
+                keeps_eia_values(row.get("Name")):
             continue
         edits = MEASURE_EDITS.get(row.get("Name"))
         if edits:

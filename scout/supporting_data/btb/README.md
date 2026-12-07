@@ -355,6 +355,7 @@ Flagged in review (decision taken):
 | Commercial Ice Machine Standard (commercial ID 18) | Lifetime 21 years; EIA's Appendix C gives 8.5 | Not used: refrigeration measures use EIA entirely |
 | Heat Pump Gas-fired (residential ID 95) | One COP metric for heating and cooling: Lower Bound 0.7 is the cooling COP, Upper Bound 1.3 the heating COP, and Typical and High (1.0) are their average (BTB's Notes) | Heating from the Upper Bound, cooling from the Lower Bound (`perf_by_end_use`) |
 | Cooking Range Electric / Gas / Induction (residential IDs 27 / 28 / 29) | Lifetimes 11 / 15 / 17 years. Gas matches EIA (15) but electric differs from EIA (17), and induction lasting longer than an electric resistance range is not credible | Use 11 for electric (BTB's value) and for induction (`lifetime_value = 11`) |
+| (none: BTB has no residential electric boiler) | Residential electric boiler rows would match `resistance heat` to Furnace Electric Resistance (residential ID 90: COP 1.0, lifetime 23) and their `boiler (NG)` / `boiler (distillate)` cost keys, which hold the electric boiler's cost, to the gas or oil boiler's BTB cost (IDs 9 / 8) | Leave `(R) ... Elec. Boiler ...` rows entirely as-is, keeping EIA's values (`keeps_eia_values`) |
 
 Observed while building the pipeline, not yet reviewed:
 
