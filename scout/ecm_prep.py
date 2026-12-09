@@ -32,8 +32,7 @@ logger = logging.getLogger(__name__)
 def incentive_restricted(restriction, scope, electric):
     """Check whether a user incentive restriction removes an incentive.
 
-    Covers the restrictions that depend on incentive scope and fuel; 'all' and 'no ira' are
-    handled where incentives are pulled and where IRA-tagged rows are valued, respectively.
+    Covers all restrictions except 'no ira', which is handled where IRA-tagged rows are valued.
 
     Args:
         restriction (str or None): User setting for incentive_restrictions.
@@ -45,6 +44,7 @@ def incentive_restricted(restriction, scope, electric):
     """
     fed, nonfed = scope in ("federal", "all"), scope in ("non-federal", "all")
     return {
+        "all": True,
         "no federal": fed,
         "no sub-federal": nonfed,
         "no electric": electric,
@@ -5348,9 +5348,8 @@ class Measure(object):
         for seg in seg_loop:
             # Check for suppression of base or measure AEO incentives by scope and segment fuel.
             # AEO incentives without a federal/non-federal breakout ('all') combine both, and are
-            # treated as federal, since AEO incentives are mostly federal tax credits. Check for
-            # both baseline and like-for-like measure segments and (if applicable) segments that
-            # the measure is switching to
+            # treated as federal. Check for both baseline and like-for-like measure segments and
+            # (if applicable) segments that the measure is switching to
             if cost_incentives_meas:
                 keys_to_check = [mskeys, mskeys_swtch]  # Measure switches from baseline segment
             else:
@@ -5430,13 +5429,14 @@ class Measure(object):
 
                 # Set shorthands for incentives modifications that remove, extend, or replace
                 # AEO-based incentive levels for the current applicable base and switched to msegs.
-                # Extensions and replacements are incentives in their own right, so drop those
-                # that the user's restrictions remove, based on the row's scope and the fuel of the
-                # technology receiving the incentive (removals are kept, as they add no incentive)
+                # Drop extensions that the user's restrictions remove, based on the row's scope and
+                # the fuel of the technology receiving the incentive. Keep restricted replacements,
+                # which are set to zero below so that they still replace the AEO-based incentive
+                # (otherwise, a restriction could raise incentives), and keep all removals
                 rmv_base, ext_base, rpl_base = [[
                     x for x in incent_mod_base if (
                         y in x[8] and (seg == "all" or x[9] == seg) and
-                        (y == "remove" or not incentive_restricted(
+                        (y != "extend" or not incentive_restricted(
                             opts.incentive_restrictions, x[9], x[5] == "electricity")) and
                         ((not x[-3] or x[-3] <= yr_int) and
                          (not x[-2] or x[-2] >= yr_int)))] for y in [
@@ -5444,7 +5444,7 @@ class Measure(object):
                 rmv_swtch, ext_swtch, rpl_swtch = [[
                     x for x in incent_mod_swtch if (
                         y in x[8] and (seg == "all" or x[9] == seg) and
-                        (y == "remove" or not incentive_restricted(
+                        (y != "extend" or not incentive_restricted(
                             opts.incentive_restrictions, x[9], x[5] == "electricity")) and
                         ((not x[-3] or x[-3] <= yr_int) and
                          (not x[-2] or x[-2] >= yr_int)))] for y in [
@@ -5545,22 +5545,26 @@ class Measure(object):
                                     continue
 
                                 # Force incentive level to zero if it is tagged as being funded by
-                                # the IRA and the IRA is assumed removed in the current scenario;
-                                # note that this effectively processes removal immediately
-                                if opts.incentive_restrictions == "no ira" and r[-10]:
+                                # the IRA and the IRA is assumed removed in the current scenario, or
+                                # if the user's restrictions otherwise remove it based on its scope
+                                # or fuel; note that this effectively processes removal immediately
+                                if (opts.incentive_restrictions == "no ira" and r[-10]) or \
+                                        incentive_restricted(
+                                            opts.incentive_restrictions, r[9],
+                                            r[5] == "electricity"):
                                     # Set incentive to add to list to zero
                                     rpl_vals.append(0)
-                                    suppress_ira = True
+                                    suppress_row = True
                                 else:
-                                    suppress_ira = False
+                                    suppress_row = False
 
                                 # Shorthands for performance values and units
                                 perf_thres_units, perf_thres_val = r[-7], r[-8]
 
                                 # Check if further processing of value is needed. Value may be
                                 # split by warm or cold climates (HVAC) or by IECC climate zone
-                                # (envelope). Do not process further if IRA incentive zeroed out.
-                                if not suppress_ira and isinstance(perf_thres_val, str):
+                                # (envelope). Do not process further if incentive zeroed out.
+                                if not suppress_row and isinstance(perf_thres_val, str):
                                     # Case where performance threshold is input as a single float
                                     # (note that it could be read in as a string that needs to be
                                     # converted to a float if there are other strings in the column,
@@ -5616,8 +5620,8 @@ class Measure(object):
                                 # Check performance of measure against incentive requirements,
                                 # and if measure meets performance, reflect incentive.  Account
                                 # for inverted performance units (e.g., lower number is better).
-                                # Do not process further if IRA incentive zeroed out.
-                                if not suppress_ira and perf_thres_units == units and ((
+                                # Do not process further if incentive zeroed out.
+                                if not suppress_row and perf_thres_units == units and ((
                                     units not in self.handyvars.inverted_relperf_list
                                     and perf >= perf_thres_val) or (
                                     units in self.handyvars.inverted_relperf_list
@@ -5626,7 +5630,7 @@ class Measure(object):
                                     appl_frac = r[-1]
                                     rpl_vals.append(incent_lev * appl_frac)
                                 # If units don't match, append incentive value of zero and continue
-                                elif not suppress_ira and perf_thres_units != units:
+                                elif not suppress_row and perf_thres_units != units:
                                     fmt.verboseprint(
                                         opts.verbose,
                                         "Incentive units of " + perf_thres_units +

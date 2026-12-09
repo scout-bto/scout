@@ -409,7 +409,7 @@ def test_incentive_restrictions_on_aeo_incentives():
     # Combined AEO incentives are treated as federal: removed by 'no federal' but kept by
     # 'no sub-federal'; fuel restrictions apply by the segment fuel
     for restriction, expected in [
-            (None, 4800), ("no federal", 5000), ("no sub-federal", 4800),
+            (None, 4800), ("all", 5000), ("no federal", 5000), ("no sub-federal", 4800),
             ("no electric", 5000), ("no fossil", 4800), ("no federal electric", 5000),
             ("no sub-federal electric", 4800)]:
         assert _apply(restriction, 200, []) == expected, restriction
@@ -427,8 +427,17 @@ def test_incentive_restrictions_by_row_scope_and_fuel():
     fed, state = ("federal", 1000, "replace"), ("non-federal", 500, "replace")
     # Rows replace the AEO incentive, so only the rows count when none are removed
     assert _apply(None, 200, [fed, state]) == 3500
+    assert _apply("all", 200, [fed, state]) == 5000
     assert _apply("no federal", 200, [fed, state]) == 4500
     assert _apply("no sub-federal", 200, [fed, state]) == 4000
+    # A restricted row still replaces the AEO incentive, so that restrictions never add incentives
+    assert _apply(None, 200, [state]) == 4500
+    assert _apply("no federal", 200, [state]) == 4500
+    assert _apply("no sub-federal", 200, [state]) == 5000
+    assert _apply("no sub-federal electric", 200, [state]) == 5000
+    # Restricted extension rows are dropped, leaving the AEO incentive
+    extend = ("non-federal", nan, "extend")
+    assert _apply("no sub-federal", 200, [extend]) == 4800
     # Fossil rows are removed by fossil restrictions only
     gas = dict(fuel="natural gas", tech="furnace (NG)", units="AFUE", perf=0.95)
     assert _apply("no electric", None, [fed, state], **gas) == 3500
@@ -445,8 +454,8 @@ def test_incentive_restrictions_by_row_scope_and_fuel():
 
 def test_incentive_restricted():
     """Test which incentives each 'incentive_restrictions' setting removes."""
-    for restriction in [None, "all", "no ira"]:
-        assert not any(incentive_restricted(restriction, s, e) for s in [
+    for restriction, expected in [(None, False), ("no ira", False), ("all", True)]:
+        assert all(incentive_restricted(restriction, s, e) is expected for s in [
             "federal", "non-federal", "all"] for e in [True, False])
     assert incentive_restricted("no sub-fed fossil", "non-federal", False)
     assert not incentive_restricted("no sub-fed fossil", "federal", False)
