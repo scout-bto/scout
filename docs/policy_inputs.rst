@@ -84,14 +84,20 @@ Selecting incentives
 
 ``--incentive_restrictions`` removes selected incentives from the analysis. Valid options are:
 
-* "all" removes the AEO incentives. Rows from the file selected by ``--incentive_levels`` still apply, so set ``--incentive_levels`` to ``aeo`` as well to remove all incentives.
+* "all" removes all incentives, including the AEO incentives and rows from the file.
 * "no ira" removes rows tagged as funded by the Inflation Reduction Act (IRA) in the ``ira`` column.
-* "no federal" and "no sub-federal" remove federal and non-federal incentives, based on the AEO incentive data and the ``scope`` of rows in the file (see the note below).
+* "no federal" and "no sub-federal" remove federal and non-federal incentives, based on the ``scope`` of rows in the file. The AEO incentives are treated as federal (see the notes below).
 * "no electric" and "no fossil" remove incentives for electric and non-electric technologies.
-* "no federal electric", "no federal fossil", and "no sub-federal electric" combine these two restrictions.
+* "no federal electric", "no federal fossil", "no sub-federal electric", and "no sub-federal fossil" combine these two restrictions.
 
 .. note::
-   Residential AEO incentive data are split into federal and non-federal incentives, and each part is adjusted only by file rows with the matching ``scope``. Where the AEO data have no such split, or a segment has no AEO incentives, the segment's incentives are treated as both federal and non-federal: rows of any ``scope`` apply, and "no federal" or "no sub-federal" removes all incentives for the segment, including rows from the file.
+   The AEO incentives combine federal and non-federal incentives in a single value, so rows of any ``scope`` modify the full AEO incentive. For restrictions, this value is treated as federal: "no federal" removes it and "no sub-federal" keeps it. Rows with ``scope`` set to ``all`` count as both federal and non-federal, so either restriction removes them.
+
+.. note::
+   A ``replace`` row that is removed by a restriction, including "no ira", gives no incentive but still replaces the AEO incentive. For example, under "no sub-federal", a segment with only a non-federal ``replace`` row receives no incentive, while a segment with no rows keeps its AEO incentive. Restrictions do not affect ``remove`` rows.
+
+.. note::
+   For envelope incentives, "no electric" and "no fossil" apply based on the heating fuel of the segment. For example, "no fossil" removes a wall insulation credit in homes heated with natural gas but keeps it in homes heated with electricity.
 
 Which rows apply
 ~~~~~~~~~~~~~~~~
@@ -172,7 +178,7 @@ Each row of the file represents one program for one set of states, building type
    * - ``modification``
      - ``replace``, ``extend``, or ``remove``. Required.
    * - ``scope``
-     - ``federal``, ``non-federal``, or ``all``. A blank or other value is read as ``all``. Used to match the federal and non-federal AEO incentives and by the federal and sub-federal options of ``--incentive_restrictions``.
+     - ``federal``, ``non-federal``, or ``all``. A blank or other value is read as ``all``. Used by the federal and sub-federal options of ``--incentive_restrictions``.
    * - ``ira``
      - Any value if funded by the IRA, otherwise blank.
    * - ``increase pct``
