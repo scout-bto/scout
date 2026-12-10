@@ -2322,12 +2322,17 @@ class Engine(object):
 
         # If user requested that consumers always choose the lowest first cost technology from
         # among the competing options, set market shares directly from unit upfront costs
-        fc_fracs = self.first_cost_mkt_fracs(unit_cost_s_in, yrs_on_mkt) if (
+        fc_fracs = self.first_cost_mkt_fracs(
+            unit_cost_s_in, yrs_on_mkt, n_units if opts.high_res_comp is True else None) if (
             opts.first_cost_choice) else None
+        # Flag years in which first costs cannot determine shares (no eligible measure); the
+        # standard market share calculation is used for those years below
+        fc_undetermined = fc_fracs is not None and any(
+            fc_fracs[0][yr] is None for yr in self.handyvars.aeo_years)
 
         # Lowest first cost market share: avoid expensive market share calculations and use
         # precomputed fraction
-        if fc_fracs is not None:
+        if fc_fracs is not None and not fc_undetermined:
             for ind in range(len(measures_adj)):
                 for yr in self.handyvars.aeo_years:
                     if yr in yrs_on_mkt[ind]:
@@ -2423,18 +2428,33 @@ class Engine(object):
                             mkt_fracs[ind][yr] = \
                                 mkt_fracs[ind][yr] / mkt_fracs_tot[yr]
                         else:
-                            mkt_fracs[ind][yr] = 1 / len(measures_adj)
+                            # No usable cost information: split the market evenly across the
+                            # measures on the market in this year, such that shares sum to 1
+                            mkt_fracs[ind][yr] = 1 / sum(
+                                1 for k in range(len(measures_adj)) if yr in yrs_on_mkt[k])
                     elif yr not in years_on_mkt_all:
                         mkt_fracs[ind][yr] = 1 / len(measures_adj)
                     else:
                         mkt_fracs[ind][yr] = 0
+
+        # Where first costs determine market shares in some years but not others, the standard
+        # market share calculation above sets the shares for the undetermined years and the first
+        # cost shares are used for the remaining years
+        if fc_fracs is not None and fc_undetermined:
+            for ind in range(len(measures_adj)):
+                for yr in self.handyvars.aeo_years:
+                    if fc_fracs[ind][yr] is not None and yr in yrs_on_mkt[ind]:
+                        mkt_fracs[ind][yr] = fc_fracs[ind][yr]
 
         # Calculate final adjustments to market shares to reflect sub-market scaling fractions
         # in the measure definition and/or sub-federal appliance restrictions that affect
         # the current competed market
         added_sbmkt_fracs, mkt_fracs = self.final_mktshare_adj(
             measures_adj, mseg_key, adopt_scheme, years_on_mkt_all, mkt_fracs,
-            noapply_sbmkt_fracs_regs)
+            noapply_sbmkt_fracs_regs,
+            fc_costs=unit_cost_s_in if opts.first_cost_choice else None,
+            fc_n_units=n_units if (opts.first_cost_choice and opts.high_res_comp is True)
+            else None)
 
         # Precompute min market entry year and per-year weighting_yrs prefix
         # lists once for each measure (avoids re-sorting inside compete_adj
@@ -2660,13 +2680,18 @@ class Engine(object):
                         numpy.array([x["rate 1"] if isinstance(x, dict) else x for x in c[yr]])
                         if isinstance(c[yr], numpy.ndarray) else None)
                     for yr in self.handyvars.aeo_years} for c in unit_cost_s_in]
-            fc_fracs = self.first_cost_mkt_fracs(first_costs, yrs_on_mkt)
+            fc_fracs = self.first_cost_mkt_fracs(
+                first_costs, yrs_on_mkt, n_units if opts.high_res_comp is True else None)
         else:
             fc_fracs = None
+        # Flag years in which first costs cannot determine shares (no eligible measure); the
+        # standard market share calculation is used for those years below
+        fc_undetermined = fc_fracs is not None and any(
+            fc_fracs[0][yr] is None for yr in self.handyvars.aeo_years)
 
         # Lowest first cost market share: avoid expensive market share calculations and use
         # precomputed fraction
-        if fc_fracs is not None:
+        if fc_fracs is not None and not fc_undetermined:
             for ind in range(len(measures_adj)):
                 for yr in self.handyvars.aeo_years:
                     if yr in yrs_on_mkt[ind]:
@@ -2921,12 +2946,24 @@ class Engine(object):
                     else:
                         mkt_fracs[ind][yr] = 0
 
+        # Where first costs determine market shares in some years but not others, the standard
+        # market share calculation above sets the shares for the undetermined years and the first
+        # cost shares are used for the remaining years
+        if fc_fracs is not None and fc_undetermined:
+            for ind in range(len(measures_adj)):
+                for yr in self.handyvars.aeo_years:
+                    if fc_fracs[ind][yr] is not None and yr in yrs_on_mkt[ind]:
+                        mkt_fracs[ind][yr] = fc_fracs[ind][yr]
+
         # Calculate final adjustments to market shares to reflect sub-market scaling fractions
         # in the measure definition and/or sub-federal appliance restrictions that affect
         # the current competed market
         added_sbmkt_fracs, mkt_fracs = self.final_mktshare_adj(
             measures_adj, mseg_key, adopt_scheme, years_on_mkt_all, mkt_fracs,
-            noapply_sbmkt_fracs_regs)
+            noapply_sbmkt_fracs_regs,
+            fc_costs=first_costs if opts.first_cost_choice else None,
+            fc_n_units=n_units if (opts.first_cost_choice and opts.high_res_comp is True)
+            else None)
 
         # Precompute min market entry year and per-year weighting_yrs prefix
         # lists once for each measure (mirrors the same optimisation in
@@ -2974,26 +3011,41 @@ class Engine(object):
                     adj_list_eff, adj_list_base, yr, mseg_key, m, adopt_scheme,
                     min_mkt_entry_yr, adj_stk_trk, weighting_yrs_map, vs_list_init)
 
-    def first_cost_mkt_fracs(self, first_costs, yrs_on_mkt):
+    def first_cost_mkt_fracs(self, first_costs, yrs_on_mkt, n_units=None, yrs=None):
         """Assign full market share to the lowest first cost measure(s) in a competed set.
 
         Args:
             first_costs (list): Per-measure dicts of unit upfront (first) costs by year; values may
                 be point values, numpy arrays (one value per sample), or None.
             yrs_on_mkt (list): Per-measure lists of years each measure is on the market.
+            yrs (list or NoneType): Years to calculate shares for (defaults to all analysis years).
+            n_units (list or NoneType): Per-measure dicts of the units of competed stock that each
+                measure captures in the microsegment, by year (point values or numpy arrays). A
+                measure with no competed stock in the microsegment has an undefined unit cost
+                (set to zero in the calculation of first costs, which would make it the lowest
+                cost option) and cannot capture the microsegment, so it is not eligible to
+                receive market share in that year. None treats all measures as eligible.
 
         Returns:
             List of dicts (one per measure) of market shares by year. Measures not on the market
-            in a year, or without valid cost data, get no share; ties split the share equally.
-            Where costs are arrays, shares are arrays of the same length.
+            in a year, without valid cost data, or without competed stock get no share; ties
+            between eligible measures at the same cost split the share equally. Where costs are
+            arrays, shares are arrays of the same length. In years where no measure is eligible
+            (so that first costs cannot determine the shares), all measures get None; the caller
+            is expected to set shares for those years with the standard cost-based market share
+            calculation instead of splitting the market equally.
         """
         n_meas = len(first_costs)
         fracs = [{} for _ in range(n_meas)]
-        for yr in self.handyvars.aeo_years:
+        for yr in (yrs if yrs is not None else self.handyvars.aeo_years):
             # Costs of measures that can compete this year; inf removes a measure from the race
             costs = []
             for i in range(n_meas):
                 c = first_costs[i][yr] if yr in yrs_on_mkt[i] else None
+                # Measures with no competed stock in the microsegment are not eligible
+                if c is not None and n_units is not None and not numpy.any(
+                        numpy.asarray(n_units[i][yr]) > 0):
+                    c = None
                 if c is None or (isinstance(c, (float, int)) and numpy.isnan(c)):
                     costs.append(numpy.inf)
                 elif isinstance(c, numpy.ndarray):
@@ -3009,21 +3061,20 @@ class Engine(object):
                 min_cost = numpy.min(costs, axis=0)
             else:
                 min_cost = min(costs)
-            # Measures at the minimum cost share the market evenly
+            # If no measure is eligible (for any sample), first costs do not determine the shares
             valid = numpy.isfinite(min_cost)
-            at_min = [(c == min_cost) & valid for c in costs]
+            if not numpy.all(valid):
+                for i in range(n_meas):
+                    fracs[i][yr] = None
+                continue
+            # Measures at the minimum cost share the market evenly
+            at_min = [(c == min_cost) for c in costs]
             n_min = sum(at_min)
-            n_on_mkt = sum(1 for i in range(n_meas) if yr in yrs_on_mkt[i])
-
             for i in range(n_meas):
-                on_mkt = (yr in yrs_on_mkt[i])
-                fallback_val = (1.0 / n_on_mkt) if (on_mkt and n_on_mkt > 0) else 0.0
                 if n_samp > 0:
-                    shares = numpy.where(at_min[i], 1 / numpy.maximum(n_min, 1), 0.0)
-                    fracs[i][yr] = numpy.where(valid, shares, fallback_val)
+                    fracs[i][yr] = numpy.where(at_min[i], 1 / numpy.maximum(n_min, 1), 0.0)
                 else:
-                    shares = (1 / n_min) if at_min[i] else 0
-                    fracs[i][yr] = shares if valid else fallback_val
+                    fracs[i][yr] = (1 / n_min) if at_min[i] else 0
 
         return fracs
 
@@ -3172,7 +3223,8 @@ class Engine(object):
         return yrs_on_mkt, noapply_sbmkt_fracs_regs
 
     def final_mktshare_adj(self, measures_adj, mseg_key, adopt_scheme,
-                           years_on_mkt_all, mkt_fracs, noapply_sbmkt_fracs_regs):
+                           years_on_mkt_all, mkt_fracs, noapply_sbmkt_fracs_regs,
+                           fc_costs=None, fc_n_units=None):
         """Calclulate final mkt. share adjustments to reflect mkt. scaling and appliance regs.
 
         Args:
@@ -3184,6 +3236,11 @@ class Engine(object):
             mkt_fracs (list): ECM market shares (before considering sub-mkts.).
             noapply_sbmkt_fracs_regs (list): Share of market restricted by state-level appliance
                 regulations.
+            fc_costs (list): Optional per-ECM dicts of unit upfront costs by year; when given
+                (lowest first cost option), market shares withheld by restricted ECMs are
+                re-distributed to the eligible ECM(s) with the lowest first cost.
+            fc_n_units (list): Optional per-ECM dicts of competed units, used to screen out
+                ECMs without competed stock when determining the lowest first cost ECM.
 
         Returns:
             Market fractions to add to each ECM's competed market share to reflect sub-market
@@ -3210,7 +3267,8 @@ class Engine(object):
         # Apportion the remaining fraction of this market across the other competing ECMs
         added_sbmkt_fracs_scale, added_sbmkt_fracs_regs = [
             self.find_added_sbmkt_fracs(
-                mkt_fracs, measures_adj, mseg_key, adopt_scheme, years_on_mkt_all, x)
+                mkt_fracs, measures_adj, mseg_key, adopt_scheme, years_on_mkt_all, x,
+                fc_costs, fc_n_units)
             for x in [noapply_sbmkt_fracs_scale, noapply_sbmkt_fracs_regs]]
         # Sum both types of market addition fractions (mutate scale in-place
         # to avoid allocating extra dicts on every call)
@@ -3236,7 +3294,7 @@ class Engine(object):
 
     def find_added_sbmkt_fracs(
             self, mkt_fracs, measures_adj, mseg_key, adopt_scheme,
-            years_on_mkt_all, noapply_sbmkt_fracs):
+            years_on_mkt_all, noapply_sbmkt_fracs, fc_costs=None, fc_n_units=None):
         """Add to competed ECM market shares to account for sub-market scaling.
 
         Notes:
@@ -3258,6 +3316,10 @@ class Engine(object):
             noapply_sbmkt_fracs (list): List of market fractions that each measure
                 does not apply to (b/c of sub-market scaling specified in measure definition
                 or b/c of appliance restrictions on the current mseg.
+            fc_costs (list): Optional per-ECM dicts of unit upfront costs by year (lowest first
+                cost option only).
+            fc_n_units (list): Optional per-ECM dicts of competed units by year (lowest first
+                cost option only).
 
         Returns:
             Market fractions to add to each ECM's competed market share to reflect sub-market
@@ -3350,6 +3412,21 @@ class Engine(object):
                             sbmkt_distrib_fracs_yr = [
                                 even_frac if distrib_inds[mc] == 1
                                 else 0 for mc in range(0, len_compete)]
+                            # Under the lowest first cost option, the competing ECMs' market
+                            # shares are all zero when the winning ECM is itself restricted;
+                            # in this case, give the withheld segment to the eligible ECM(s)
+                            # with the lowest first cost rather than splitting it evenly
+                            if fc_costs is not None:
+                                elig = [mc for mc in range(len_compete) if distrib_inds[mc] == 1]
+                                fc_el = self.first_cost_mkt_fracs(
+                                    [fc_costs[mc] for mc in elig],
+                                    [[yr] for _ in elig],
+                                    [fc_n_units[mc] for mc in elig]
+                                    if fc_n_units is not None else None, yrs=[yr])
+                                if fc_el[0][yr] is not None:
+                                    sbmkt_distrib_fracs_yr = [0 for _ in range(len_compete)]
+                                    for k, mc in enumerate(elig):
+                                        sbmkt_distrib_fracs_yr[mc] = fc_el[k][yr]
                     # All other cases
                     else:
                         # Set weights to use in distributing the current ECM's

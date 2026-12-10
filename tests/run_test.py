@@ -28007,7 +28007,7 @@ class FirstCostChoiceTest(unittest.TestCase, CommonMethods, Constants):
             {yr: 0 for yr in self.years}])
 
     def test_compete_first_cost_missing_costs_fallback(self):
-        """Test equal split across active measures when all costs in a year are invalid/missing."""
+        """Test fallback to the standard market share calculation when all costs are invalid."""
         measures = copy.deepcopy(self.res.measures_supply)
         # Measure 1 and 3 are on the market in 2009 and 2010; restrict measure 2 to 2010
         measures[1].yrs_on_mkt = ["2010"]
@@ -28019,8 +28019,10 @@ class FirstCostChoiceTest(unittest.TestCase, CommonMethods, Constants):
         measures[2].financial_metrics["unit cost"]["stock cost"]["residential"]["2009"] = None
 
         # In 2010, normal valid costs apply (measure 1 has the lowest first cost at 95)
-        # For 2009, the 2 active measures on the market (1 and 3) split the market (0.5 each),
-        # while measure 2 is not on the market (0.0).
+        # For 2009, first costs cannot determine shares, so the standard market share calculation
+        # applies; with no valid cost information, it splits the market evenly across the measures
+        # on the market (1/2 each for measures 1 and 3, summing to 1), and measure 2 is not on the
+        # market (0.0).
         # For 2010, measure 1 has the lowest cost and captures the entire market (1.0).
         _, shares = self.compete(
             self.res, self.res.a_run, "compete_res_primary", measures, self.res.adjust_key2,
@@ -28333,6 +28335,46 @@ class AddedSubMktFractionsTest(unittest.TestCase, CommonMethods, Constants):
             for ind_out in range(len(measures_sbmkt_frac_data)):
                 self.dict_check(self.sample_measlist_out_data[ind][ind_out],
                                 measures_sbmkt_frac_data[ind_out])
+
+    def run_first_cost_redistribution(self, costs, n_units=None):
+        """Redistribute the segment withheld by measure 1 when all eligible shares are zero.
+
+        Uses sample set 1, where measure 1 holds all of the market share but only applies to 40%
+        of it, and where the other measures that are eligible to receive the withheld 60% (3 and
+        4) have market shares of zero.
+        """
+        a_run = run.Engine(
+            self.handyvars, base_args, self.sample_measlist_in[1],
+            energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"], brkout="basic")
+        out = a_run.find_added_sbmkt_fracs(
+            self.sample_mkt_fracs[1], self.sample_measlist_in[1], self.sample_mseg_key,
+            self.adopt_scheme, self.handyvars.aeo_years,
+            self.sample_noapply_sbmkt_fracs_scale[1], costs, n_units)
+        return [{yr: round(float(o[yr]), 6) for yr in ["2009", "2010"]} for o in out]
+
+    def test_sbmkt_frac_add_first_cost(self):
+        """Test that withheld segments go to the lowest first cost eligible measure."""
+        yrs = ["2009", "2010"]
+        # Measure 4 (index 3) has the lowest first cost among eligible measures 3 and 4; measures
+        # 1 and 2 are cheaper but ineligible (they also only apply to part of the market)
+        costs = [{yr: c for yr in yrs} for c in [10, 10, 100, 90]]
+        out = self.run_first_cost_redistribution(costs)
+        self.assertEqual(out, [
+            {"2009": 0, "2010": 0}, {"2009": 0, "2010": 0},
+            {"2009": 0, "2010": 0}, {"2009": 0.6, "2010": 0.6}])
+        # Ties split the segment evenly
+        costs = [{yr: c for yr in yrs} for c in [10, 10, 90, 90]]
+        out = self.run_first_cost_redistribution(costs)
+        self.assertEqual(out[2:], [{"2009": 0.3, "2010": 0.3}] * 2)
+        # A measure without competed stock cannot win the segment, even with a (zero) lowest cost
+        costs = [{yr: c for yr in yrs} for c in [10, 10, 0, 90]]
+        n_units = [{yr: u for yr in yrs} for u in [5, 5, 0, 5]]
+        out = self.run_first_cost_redistribution(costs, n_units)
+        self.assertEqual(out[2:], [{"2009": 0, "2010": 0}, {"2009": 0.6, "2010": 0.6}])
+        # With no eligible measure at all, the segment is split evenly as before
+        n_units = [{yr: 0 for yr in yrs}] * 4
+        out = self.run_first_cost_redistribution(costs, n_units)
+        self.assertEqual(out[2:], [{"2009": 0.3, "2010": 0.3}] * 2)
 
 
 class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
