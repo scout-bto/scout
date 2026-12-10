@@ -29,12 +29,12 @@
     "source_data": null
   },
   "installed_cost": {
-    "new": 3553.46,
-    "existing": 3553.46
+    "new": 892.66,
+    "existing": 892.66
   },
   "cost_units": "2023$/kBtu/h cooking",
   "installed_cost_source": {
-    "notes": "BTB installed cost (mid estimate, 2023$) at typical performance, divided by 2.6 kBtu/h",
+    "notes": "BTB installed cost (mid estimate, 2023$) at typical performance, divided by 10.35 kBtu/h",
     "source_data": {
       "title": "2024 Buildings Technology Baseline",
       "author": "Moore, N., Wilson, E., Butrico, M., Langevin, J., & Ciraulo, R.",

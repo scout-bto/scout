@@ -182,14 +182,15 @@ def relabel_cost_units(units):
 # capacity (e.g. describes it by volume). Keyed by (sector, BTB technology
 # ID).
 # The commercial ranges have no cooking capacity in BTB, only a Combined Idle
-# Energy Rate. That is a standby rate, about twice as high for gas (10,350
-# BTU/h) as for electric (1.4 kW), so dividing by it would make electric
-# ranges cost 2.8x gas per kBtu/h where BTB has them at 1.3x per unit. Scout
-# converts $/kBtu/h cooking to $/ft^2 with one factor for every fuel
-# (ecm_cost_convert.json), so every range must use the same divisor to keep
-# BTB's per-unit cost ratios. The ~2.6 kBtu/h EIA cooking capacity is used for
-# all of them.
-COMMERCIAL_RANGE_CAPACITY_KBTUH = 2.6
+# Energy Rate. Following EIA's own convention for its $/kBtu/h cooking costs
+# (Updated Buildings Sector Appliance and Equipment Costs and Efficiencies,
+# 2023, pp. 171-172: total installed cost / combined idle energy rate), the
+# idle rate of each fuel is used as the capacity: 10,350 Btu/h for gas and
+# 1.3 kW for electric (Typical). The rates differ by fuel, as do the resulting
+# $/kBtu/h (EIA: $864 gas, $2,533 electric), so BTB's per-unit costs are put on
+# the same basis as the EIA cooking costs that the baseline equipment uses.
+COMMERCIAL_GAS_RANGE_CAPACITY_KBTUH = 10.35
+COMMERCIAL_ELECTRIC_RANGE_CAPACITY_KBTUH = 1.3 * 3.412
 BTB_UNIT_CAPACITY_KBTUH = {
     # Commercial gas storage water heater (BTB: 100 gallons). The capacity
     # is the 199 kBtu/h that the BTB Key Costs sheet divides its cost by
@@ -197,8 +198,8 @@ BTB_UNIT_CAPACITY_KBTUH = {
     # heater capacity Scout assumes (ecm_cost_convert.json).
     ("commercial", 65): 199.0,
     # Commercial natural gas / electric range with griddle and oven.
-    ("commercial", 89): COMMERCIAL_RANGE_CAPACITY_KBTUH,
-    ("commercial", 90): COMMERCIAL_RANGE_CAPACITY_KBTUH,
+    ("commercial", 89): COMMERCIAL_GAS_RANGE_CAPACITY_KBTUH,
+    ("commercial", 90): COMMERCIAL_ELECTRIC_RANGE_CAPACITY_KBTUH,
 }
 
 # BTB capacity unit (lowercased) -> multiplier to kBtu/h.
@@ -1255,7 +1256,7 @@ def derive_commercial_induction_costs(ws, col_index, name_rows, diff_rows):
         put(name, excel_row, "Cost Source Notes", (
             "BTB installed cost of the commercial electric range with griddle "
             "and oven (mid estimate, 2023$) at typical performance, divided "
-            f"by {COMMERCIAL_RANGE_CAPACITY_KBTUH} kBtu/h, times EIA's ratio "
+            f"by {COMMERCIAL_ELECTRIC_RANGE_CAPACITY_KBTUH:.4g} kBtu/h, times EIA's ratio "
             "of High to Typical retail (new) and installed (existing) cost "
             f"for that range ({high['new']}/{typical['new']} and "
             f"{high['existing']}/{typical['existing']}); BTB has no "

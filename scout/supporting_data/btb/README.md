@@ -154,12 +154,13 @@ Per-kBtu/h costs are the whole-unit cost divided by a capacity in kBtu/h:
   Key Costs sheet divides by (cell AG55; Scout assumes about 200 kBtu/h for
   a typical commercial gas water heater).
 - *Cooking*: BTB's ranges have no capacity, only a Combined Idle Energy
-  Rate. That is a standby rate, about twice as high for gas (10.35 kBtu/h)
-  as for electric (1.4 kW = 4.78 kBtu/h), and Scout converts $/kBtu/h
-  cooking to $/ft^2 with one factor for every fuel, so dividing by it would
-  turn BTB's 1.3x electric-to-gas cost ratio into 2.8x. The commercial gas
-  and electric ranges are therefore divided by the same ~2.6 kBtu/h EIA
-  cooking capacity, which keeps BTB's per-unit cost ratios.
+  Rate. Following EIA's convention for its $/kBtu/h cooking costs (total
+  installed cost / combined idle energy rate; EIA 2023, pp. 171-172), the
+  commercial gas range is divided by 10.35 kBtu/h (10,350 Btu/h) and the
+  commercial electric range by 4.436 kBtu/h (1.3 kW, Typical). The resulting
+  costs (about $893/kBtu/h gas and $2,713/kBtu/h electric) are close to EIA's
+  own ($864 and $2,533), so BTB's costs are on the same basis as the EIA
+  cooking costs used for the baseline equipment.
 - *Commercial induction ranges*: BTB has no commercial induction range (its
   induction cooktop and wells are not comparable to a range with griddle and
   oven). `(C) Induction Range FS/TS` therefore take BTB's commercial electric

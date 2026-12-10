@@ -35,13 +35,13 @@
     }
   },
   "installed_cost": {
-    "new": 4664.12,
-    "existing": 4664.6
+    "new": 2733.95,
+    "existing": 2734.23
   },
   "cost_units": "2023$/kBtu/h cooking",
   "installed_cost_source": {
     "notes": [
-      "BTB installed cost of the commercial electric range with griddle and oven (mid estimate, 2023$) at typical performance, divided by 2.6 kBtu/h, times EIA's ratio of High to Typical retail (new) and installed (existing) cost for that range (4353/4319 and 4423/4388)",
+      "BTB installed cost of the commercial electric range with griddle and oven (mid estimate, 2023$) at typical performance, divided by 4.436 kBtu/h, times EIA's ratio of High to Typical retail (new) and installed (existing) cost for that range (4353/4319 and 4423/4388)",
       "BTB has no commercial induction range"
     ],
     "source_data": [

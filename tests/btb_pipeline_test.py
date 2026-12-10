@@ -271,9 +271,8 @@ def test_capacity_kbtuh_unknown_or_override():
     assert pop.capacity_kbtuh(airflow) is None
 
 
-def test_capacity_kbtuh_commercial_ranges_share_a_capacity():
-    # The idle rate is a standby rate, about twice as high for gas as for
-    # electric, so it is not a capacity...
+def test_capacity_kbtuh_commercial_ranges_use_eia_idle_rates():
+    # BTB has no cooking capacity, so the idle rate is not read as a capacity
     gas = btb_row(**{"Regression metric 1 - Metric": "Combined Idle Energy Rate",
                      "Regression metric 1 - Unit": "BTU/h",
                      "Regression metric 1 - Typical": 10350.0})
@@ -282,10 +281,11 @@ def test_capacity_kbtuh_commercial_ranges_share_a_capacity():
                           "Regression metric 1 - Typical": 1.4})
     assert pop.capacity_kbtuh(gas) is None
     assert pop.capacity_kbtuh(electric) is None
-    # ...and both ranges use one capacity, which keeps BTB's per-unit ratio
+    # ...but each range uses EIA's combined idle energy rate for its fuel
     gas["btb_sector"], gas["tech_id"] = "commercial", 89
     electric["btb_sector"], electric["tech_id"] = "commercial", 90
-    assert pop.capacity_kbtuh(gas) == pop.capacity_kbtuh(electric) == 2.6
+    assert pop.capacity_kbtuh(gas) == 10.35
+    assert abs(pop.capacity_kbtuh(electric) - 1.3 * 3.412) < 1e-9
 
 
 def test_installation_multiplier_direct():
