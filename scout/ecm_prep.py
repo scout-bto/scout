@@ -1267,7 +1267,13 @@ class Measure(object):
         # that have valid cost/performance/lifetime data; and that have valid
         # consumer choice data. Also initialize a cost conversion flag
         valid_keys, valid_keys_stk_energy, valid_keys_cpl, \
-            valid_keys_consume, cost_converts = (0 for n in range(5))
+            valid_keys_consume, cost_converts, valid_keys_sqft_cpl = (
+                0 for n in range(6))
+        # Track distinct (region, bldg_type, vintage) cohorts that contribute
+        # ft^2 floor area stock (sqft_subst == 1) so multi-fuel/multi-tech
+        # measures deduplicate floor area accurately even when 'unspecified'
+        # commercial buildings are also part of the measure.
+        sqft_cohorts = set()
         # Initialize lists of technology names that have yielded warnings
         # for invalid stock/energy data, cost/performance/lifetime data
         # and consumer data, EIA baseline cost adjustments (in the case
@@ -4902,6 +4908,9 @@ class Measure(object):
                     # fractions have been calculated
                     if calc_sect_shapes is True and tsv_shapes is not None:
                         tsv_shapes["baseline"] = [0 for x in range(8760)]
+                if sqft_subst == 1 and mskeys[0] != "secondary":
+                    valid_keys_sqft_cpl += 1
+                    sqft_cohorts.add((mskeys[1], mskeys[2], mskeys[-1]))
                 for adopt_scheme in self.handyvars.adopt_schemes_prep:
                     # Update total, competed, and efficient stock, energy,
                     # carbon and baseline/measure cost info. based on adoption
@@ -5259,33 +5268,31 @@ class Measure(object):
                 # square feet of stock in the master microsegment even though
                 # there are two contributing microsegments in this case
                 # (heating and cooling). This is remedied by dividing summed
-                # square footage values by (# valid key chains / (# czones * #
-                # bldg types * # structure types)), where the numerator refers
-                # to the number of full dict key chains that contributed to the
-                # mseg stock, energy, and cost calcs, and the denominator
-                # reflects the breakdown of square footage (or number of
-                # households) by climate zone, building type, and the
-                # structure type that the measure applies to.
-                if sqft_subst == 1:
-                    # Determine number of structure types the measure applies
-                    # to (could be just new, just existing, or both)
-                    if isinstance(self.structure_type, list) and len(
-                            self.structure_type) > 1:
-                        structure_types = 2
-                    else:
-                        structure_types = 1
+                # square footage values by (# valid sqft-substituted key chains
+                # / # distinct (region, bldg_type, vintage) cohorts that
+                # contributed square footage).
+                if sqft_subst_flag and sqft_cohorts:
                     # Create a factor for reduction of msegs with ft^2 floor
                     # area stock
-                    reduce_num = valid_keys_cpl / (
-                        len(ms_lists[0]) * len(ms_lists[1]) * structure_types)
-                    # Adjust master microsegment by above factor
-                    self.markets[adopt_scheme]["master_mseg"] = \
-                        self.div_keyvals_float_restrict(self.markets[
-                            adopt_scheme]["master_mseg"], reduce_num)
-                    # Adjust all recorded microsegments that contributed to the
-                    # master microsegment by above factor
-                    contrib_msegs = self.div_keyvals_float_restrict(
-                        contrib_msegs, reduce_num)
+                    reduce_num = valid_keys_sqft_cpl / len(sqft_cohorts)
+                    if reduce_num > 1:
+                        # Adjust master microsegment by above factor
+                        self.markets[adopt_scheme]["master_mseg"] = \
+                            self.div_keyvals_float_restrict(self.markets[
+                                adopt_scheme]["master_mseg"], reduce_num)
+                        # Adjust all recorded microsegments that contributed to
+                        # the master microsegment by above factor
+                        contrib_msegs = self.div_keyvals_float_restrict(
+                            contrib_msegs, reduce_num)
+                        # Keep category breakouts for stock and capital cost
+                        # consistent with the deduplicated master microsegment
+                        out_break = self.markets[adopt_scheme].get(
+                            "mseg_out_break")
+                        if out_break is not None:
+                            for brk_k in ("stock", "capital cost"):
+                                if brk_k in out_break:
+                                    out_break[brk_k] = self.div_keyvals_float(
+                                        out_break[brk_k], reduce_num)
                 else:
                     reduce_num = 1
 
@@ -5614,8 +5621,8 @@ class Measure(object):
                         ((not x[-3] or x[-3] <= yr_int) and
                          (not x[-2] or x[-2] >= yr_int)))] for y in [
                     "remove", "extend", "replace"]]
-                # For dual-fuel measures and the 'fallback' dual fuel extension option, programs that
-                # have their own dual-fuel tier in the current year keep it, and only programs
+                # For dual-fuel measures and the 'fallback' dual fuel extension option, programs w/
+                # their own dual-fuel tier in the current year keep it, and only programs
                 # without one are extended from their full electrification (prohibited backup) rows
                 if self.backup_fuel_fraction is not None and mskeys_swtch and getattr(
                         opts, "incentive_dual_fuel_extension", "none") == "fallback":

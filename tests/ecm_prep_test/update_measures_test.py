@@ -900,3 +900,117 @@ def test_fillmeas_ok(update_test_data):
             measures_out_health_benefits[oc_ph].markets["Technical potential"]["master_mseg"],
             update_test_data["ok_out_health_costs"][oc_ph],
         )
+
+
+def test_com_sqft_dedup_with_unspecified(update_test_data):
+    """Commercial ft^2-stock measures with 'unspecified' buildings deduplicate floor area."""
+    yrs = update_test_data["handyvars_aia"].aeo_years
+    # 10 million ft^2 in 'assembly' across 3 MELs sub-techs + 'unspecified' (no sqft)
+    mseg_in = {
+        "AIA_CZ1": {
+            "assembly": {
+                "total square footage": {yr: 10.0 for yr in yrs},
+                "new square footage": {yr: 0.0 for yr in yrs},
+                "electricity": {
+                    "MELs": {
+                        "elevators": {"energy": {yr: 100.0 for yr in yrs}, "stock": "NA"},
+                        "escalators": {"energy": {yr: 200.0 for yr in yrs}, "stock": "NA"},
+                        "other": {"energy": {yr: 300.0 for yr in yrs}, "stock": "NA"},
+                    }
+                },
+            },
+            "unspecified": {
+                "electricity": {
+                    "MELs": {
+                        "water services": {"energy": {yr: 50.0 for yr in yrs}, "stock": "NA"},
+                    }
+                }
+            },
+        }
+    }
+    tech_cpl = {
+        "installed cost": {"typical": {"new": {yr: "NA" for yr in yrs}, "existing": {
+            yr: "NA" for yr in yrs}}, "units": "NA"},
+        "performance": {"typical": {yr: "NA" for yr in yrs}, "units": "NA"},
+        "lifetime": {"average": {yr: 10 for yr in yrs}},
+    }
+    cpl_in = {
+        "AIA_CZ1": {
+            "assembly": {
+                "electricity": {
+                    "MELs": {tech: copy.deepcopy(tech_cpl) for tech in (
+                        "elevators", "escalators", "other")}
+                }
+            },
+            "unspecified": {
+                "electricity": {
+                    "MELs": {"water services": copy.deepcopy(tech_cpl)}
+                }
+            },
+        }
+    }
+    meas_dict = {
+        "name": "(C) Test Multi-Tech MELs",
+        "markets": None,
+        "tsv_features": None,
+        "climate_zone": "AIA_CZ1",
+        "bldg_type": ["assembly", "unspecified"],
+        "structure_type": "existing",
+        "end_use": "MELs",
+        "fuel_type": "electricity",
+        "technology": ["elevators", "escalators", "other", "water services"],
+        "market_entry_year": int(yrs[0]),
+        "market_exit_year": None,
+        "energy_efficiency": 0.0,
+        "energy_efficiency_units": "relative savings (constant)",
+        "installed_cost": 2.0,
+        "cost_units": "2014$/ft^2 floor",
+        "product_lifetime": 10,
+        "measure_type": "add-on",
+        "fuel_switch_to": None,
+        "tech_switch_to": None,
+        "market_scaling_fractions": None,
+        "market_scaling_fractions_source": None,
+    }
+    opts = copy.deepcopy(update_test_data["opts_aia"])
+    opts.cap_invest = True
+    hv = copy.deepcopy(update_test_data["handyvars_aia"])
+    hv.full_dat_out = {s: True for s in hv.adopt_schemes_prep}
+
+    measures_out = ECMPrep.prepare_measures(
+        [meas_dict],
+        update_test_data["convert_data"],
+        mseg_in,
+        cpl_in,
+        hv,
+        update_test_data["handyfiles_aia"],
+        update_test_data["cbecs_sf_byvint"],
+        None,
+        update_test_data["base_dir"],
+        opts,
+        ctrb_ms_pkg_prep=[],
+        tsv_data_nonfs=None,
+    )
+    mkt = measures_out[0].markets["Technical potential"]
+    yr0 = yrs[0]
+
+    # Floor area stock must be 1x (10M ft^2), not 3x (30M ft^2)
+    assert mkt["master_mseg"]["stock"]["total"]["all"][yr0] == pytest.approx(10_000_000.0)
+    # Energy must remain untouched (sum of all 4 leaves: 100 + 200 + 300 + 50 = 650, * 3.19 S-S
+    assert mkt["master_mseg"]["energy"]["total"]["baseline"][yr0] == pytest.approx(650.0 * 3.19)
+
+    def _sum_yr(node, yr):
+        if isinstance(node, dict):
+            if yr in node and not isinstance(node[yr], dict):
+                return node[yr]
+            return sum(_sum_yr(v, yr) for v in node.values())
+        return 0.0
+
+    # Category breakout stock must match deduplicated master_mseg stock
+    brk_stk_sum = _sum_yr(mkt["mseg_out_break"]["stock"]["baseline"], yr0)
+    assert brk_stk_sum == pytest.approx(10_000_000.0)
+    # Capital cost in master_mseg and mseg_out_break must also match (1x, not 3x)
+    mast_cap = mkt["master_mseg"]["cost"]["stock"]["total"]["efficient"][yr0]
+    brk_cap_sum = _sum_yr(mkt["mseg_out_break"]["capital cost"]["efficient"], yr0)
+    assert mast_cap > 0
+    assert brk_cap_sum == pytest.approx(mast_cap)

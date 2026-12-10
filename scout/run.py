@@ -7871,7 +7871,7 @@ class Engine(object):
             e_unit (dict or NoneType): Per-unit capital cost of electric benchmark measures by end
                 use and year, for pricing converted units in the capital cost pass (None for all
                 other metrics, or when unavailable, in which case the ratio approach is used).
-            cool_unit (dict or NoneType): Cooling performance ratios (by metric) and capital cost per
+            cool_unit (dict or NoneType): Cooling performance ratios (by metric) and cap. cost per
                 converted heating unit of the electric benchmark measures that replace cooling
                 equipment paired with the converted fossil heating equipment (None when
                 unavailable, in which case the paired cooling equipment is left unchanged).
