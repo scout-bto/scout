@@ -157,6 +157,7 @@ ecm_prep:
   incentives:
     incentive_levels: aggressive-electric
     incentive_restrictions: null
+    incentive_dual_fuel_extension: fallback
   price_sensitivity: null
   split_fuel: true 
   detail_brkout: [regions, codes/bps, fuel types]

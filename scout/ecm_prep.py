@@ -139,6 +139,60 @@ def _copy_dict_tree_shared_leaves(d):
     return out
 
 
+# Backup fuel allowance flags in incentives rows: 'yes' (backup optional), 'no' (backup prohibited,
+# i.e., full electrification only), and 'required' (backup must be retained, i.e., dual-fuel only)
+_BACKUP_FLAG_IX = 7
+_PROGRAM_IX = 10
+
+
+def backup_flags_for_switching(dual_fuel, dual_fuel_extension="none"):
+    """Set the incentives backup flags that a fuel switching measure is eligible for.
+
+    Full electrification measures (no retained fuel backup) qualify for incentives where backup is
+    optional or prohibited. Dual-fuel measures (retained fuel backup) qualify where backup is
+    optional or required and, if the dual fuel extension option is not 'none', also where backup is
+    prohibited (see the user option incentive_dual_fuel_extension, which makes dual-fuel measures
+    eligible for the incentives that would otherwise only be available for full electrification).
+
+    Args:
+        dual_fuel (boolean): Flag for a dual-fuel (backup retaining) measure.
+        dual_fuel_extension (str): Option for extending incentives that prohibit backup to
+            dual-fuel measures: 'none', 'fallback', or 'all'.
+
+    Returns:
+        List of backup flags the measure qualifies for.
+    """
+    if not dual_fuel:
+        return ["no", "yes"]
+    if dual_fuel_extension in ["fallback", "all"]:
+        return ["yes", "required", "no"]
+    return ["yes", "required"]
+
+
+def drop_no_backup_tiers_with_dual_alternative(rows):
+    """Drop prohibited-backup incentive rows where the same program has a dual-fuel eligible row.
+
+    For the 'fallback' dual fuel extension option: programs that offer their own dual-fuel tier
+    (e.g., a partial-home heat pump offer with a retained backup) keep that tier for dual-fuel
+    measures, while programs with no such tier (i.e., full electrification only) are extended to
+    dual-fuel measures. The comparison is made among the rows active in a given year, separately
+    for each program and applicable fraction (the same grouping used to select the best tier of a
+    program), so a program's dual-fuel tier in some years does not block the extension of its
+    full electrification rows in other years.
+
+    Args:
+        rows (list): Incentives rows (any modification type) active in a given year that the
+            dual-fuel measure is otherwise eligible for.
+
+    Returns:
+        The rows without prohibited-backup rows from programs that have a dual-fuel tier.
+    """
+    dual_groups = {(r[_PROGRAM_IX], round(r[-1], 4)) for r in rows
+                   if r[_BACKUP_FLAG_IX] in ["yes", "required"]}
+    return [r for r in rows if r[_BACKUP_FLAG_IX] != "no" or (
+        r[_PROGRAM_IX], round(r[-1], 4)) not in dual_groups]
+
+
 class ECMPrepHelper:
     """Shared methods used throughout ecm_prep.py"""
 
@@ -3277,13 +3331,17 @@ class Measure(object):
                                 # backup (dual-fuel), matching incentives where backup is optional
                                 # ('yes') or required ('required'), but NOT where backup is
                                 # prohibited ('no').
+                                # With the dual fuel extension option, dual-fuel measures are
+                                # also eligible for incentives where backup is prohibited (for
+                                # 'fallback', only those from programs without a dual-fuel tier;
+                                # see year-by-year handling in apply_incentives).
+                                backup_flags_ok = backup_flags_for_switching(
+                                    self.backup_fuel_fraction is not None,
+                                    getattr(opts, "incentive_dual_fuel_extension", "none"))
                                 incent_mod_swtch = [x for x in incent_mod if ((
                                     ((self.fuel_switch_to is None or
                                       mskeys_swtch[3] == mskeys[3]) or  # no fuel switch
-                                     ((self.backup_fuel_fraction is None and x[7] in [
-                                        "no", "yes"]) or
-                                      (self.backup_fuel_fraction is not None and x[7] in [
-                                        "yes", "required"]))) and
+                                     x[7] in backup_flags_ok) and
                                     (x[5] == mskeys_swtch[3] and x[6] == mskeys[3])) and  # fuel
                                     (x[4] == "all" or x[4] == mskeys_swtch[-2]))]  # tech
                             # Non fuel or tech switching case
@@ -5556,6 +5614,16 @@ class Measure(object):
                         ((not x[-3] or x[-3] <= yr_int) and
                          (not x[-2] or x[-2] >= yr_int)))] for y in [
                     "remove", "extend", "replace"]]
+                # For dual-fuel measures and the 'fallback' dual fuel extension option, programs that
+                # have their own dual-fuel tier in the current year keep it, and only programs
+                # without one are extended from their full electrification (prohibited backup) rows
+                if self.backup_fuel_fraction is not None and mskeys_swtch and getattr(
+                        opts, "incentive_dual_fuel_extension", "none") == "fallback":
+                    yr_swtch = drop_no_backup_tiers_with_dual_alternative(
+                        rmv_swtch + ext_swtch + rpl_swtch)
+                    rmv_swtch, ext_swtch, rpl_swtch = [
+                        [x for x in yr_swtch if y in x[8]] for y in [
+                            "remove", "extend", "replace"]]
                 # Apply incentives mods to original incentives values pulled above, for both
                 # baseline tech. and measure tech.
                 for val_adjs_i, val_adjs in enumerate([

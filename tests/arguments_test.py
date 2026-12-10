@@ -113,6 +113,7 @@ class TestConfig(unittest.TestCase, Utils):
             "low_volume_rate": None,
             "incentive_levels": "aeo",
             "incentive_restrictions": None,
+            "incentive_dual_fuel_extension": "none",
             "state_appl_regs": None,
             "bps": None,
             "codes": None,
