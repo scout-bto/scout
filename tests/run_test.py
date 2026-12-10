@@ -9,6 +9,7 @@ from scout import run
 import unittest
 import numpy
 import copy
+import types
 import itertools
 import numpy_financial as npf
 import pytest
@@ -29289,17 +29290,26 @@ class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
 
         Capital cost inputs are set to 2x (baseline) and 7x (efficient) the sample energy values
         so that the implied incremental cost per unit energy saved is 3.0 (not 1.0, which would
-        mask errors in how that ratio is applied). Expected values were derived by hand:
+        mask errors in how that ratio is applied). The cost of converted units is set from the
+        per-unit capital cost of the electric benchmark (FS) measure: its efficient electric
+        capital cost per unit of efficient electric stock, which is 7 * 5 / 5 = 7.0 here for new
+        buildings (and 7.0 for existing). Each of the converted measure's capital cost nodes
+        keeps its own cost basis (baseline node at 2x, efficient node at 7x). The incremental
+        cost of additional energy reductions is set from the measures' costs and energy savings
+        before any onsite conversions (3.0). Expected values were derived by hand:
 
         Codes (new bldgs, 50% onsite reduction, 75% target, same in 2009/2010):
-          Onsite: furnace non-elec. cap. cost converts 0.5 * 35 = 17.5 to the codes measure
-            (baseline non-elec., efficient elec.).
+          Onsite: 50% of the furnace stock converts (0.5 * 5 = 2.5 units). The codes measure's
+            baseline (non-elec.) is the share removed from the furnace baseline cost node:
+            0.5 * 20 = 10. The efficient (elec.) cost is the converted units times the electric
+            unit cost: 2.5 * 7.0 = 17.5.
           Cost of additional energy reductions: the code requires a further reduction of 25% of
             the remaining baseline energy, which is 2.5 for the FS measure (elec.) and 1.875 for
             the furnace (non-elec.). Cost to achieve these reductions is 3.0 * those values: 7.5
-            and 5.625 (13.125 total).
+            and 5.625 (13.125 total). There is no added baseline cost.
         BPS (existing bldgs, 20% onsite reduction, 75% target, 2010 only):
-          Onsite: furnace non-elec. cap. cost converts 0.2 * 70 = 14.
+          Onsite: 20% of the furnace stock converts (0.2 * 10 = 2.0 units). Baseline (non-elec.)
+            is 0.2 * 40 = 8 and efficient (elec.) is 2.0 * 7.0 = 14.
           Cost of additional energy reductions: the standard requires further reductions of 5.0
             (elec.) and 4.5 (non-elec.) of baseline energy, such that the added cost is 15.0 and
             13.5.
@@ -29346,21 +29356,21 @@ class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
 
         # Expected master capital cost data and savings (baseline - efficient), then breakouts
         exp_codes = {
-            "master": {"baseline": {"2009": 17.5, "2010": 17.5},
+            "master": {"baseline": {"2009": 10.0, "2010": 10.0},
                        "efficient": {"2009": 30.625, "2010": 30.625}},
-            "save": {"2009": -13.125, "2010": -13.125},
+            "save": {"2009": -20.625, "2010": -20.625},
             "brk": {
-                "baseline": brk_out((0, 0), (17.5, 17.5), None, None),
+                "baseline": brk_out((0, 0), (10.0, 10.0), None, None),
                 "efficient": brk_out((25.0, 25.0), (5.625, 5.625), None, None),
-                "savings": brk_out((-25.0, -25.0), (11.875, 11.875), None, None)}}
+                "savings": brk_out((-25.0, -25.0), (4.375, 4.375), None, None)}}
         exp_bps = {
-            "master": {"baseline": {"2009": 0, "2010": 14.0},
+            "master": {"baseline": {"2009": 0, "2010": 8.0},
                        "efficient": {"2009": 0, "2010": 42.5}},
-            "save": {"2009": 0, "2010": -28.5},
+            "save": {"2009": 0, "2010": -34.5},
             "brk": {
-                "baseline": brk_out(None, None, (0, 0), (0, 14.0)),
+                "baseline": brk_out(None, None, (0, 0), (0, 8.0)),
                 "efficient": brk_out(None, None, (0, 29.0), (0, 13.5)),
-                "savings": brk_out(None, None, (0, -29.0), (0, 0.5))}}
+                "savings": brk_out(None, None, (0, -29.0), (0, -5.5))}}
 
         self.assertEqual(len(cdbps_meas), 2)
         for m, exp in zip(cdbps_meas, [exp_codes, exp_bps]):
@@ -29369,6 +29379,334 @@ class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
             self.dict_check(exp["save"], m.savings[sch]["stock"]["cost savings"])
             for case in ["baseline", "efficient", "savings"]:
                 self.dict_check(exp["brk"][case], mkts["mseg_out_break"]["capital cost"][case])
+
+    def _cap_cost_measures(self):
+        """Copy the sample measures and add capital cost breakouts (baseline x2, efficient x7)."""
+        sch = self.test_adopt_scheme_code_bps
+        meas = copy.deepcopy(self.start_meas_pristine)
+
+        def scale(d, factor):
+            for k, v in d.items():
+                if isinstance(v, dict):
+                    scale(v, factor)
+                else:
+                    d[k] = v * factor
+
+        for m in meas:
+            for cmp_key in ["competed", "uncompeted"]:
+                brk = m.markets[sch][cmp_key]["mseg_out_break"]
+                brk["capital cost"] = copy.deepcopy(brk["energy cost"])
+                scale(brk["capital cost"]["baseline"], 2)
+                scale(brk["capital cost"]["efficient"], 7)
+                scale(brk["capital cost"]["savings"], -3)
+        return meas
+
+    def test_sum_unit_elec_cost(self):
+        """Test selection of electric benchmark unit costs by technology class and tier.
+
+        The unit cost of an electric fuel switching benchmark is its efficient-case electric
+        capital cost divided by its efficient-case electric stock, from the same breakout node
+        (7 * 5 / 5 = 7.0 for the sample FS measure in new buildings). Benchmarks are chosen
+        within each technology class (htcl_tech_link) and end use as the lowest tier available:
+        minimum efficiency measures, then ENERGY STAR measures, then any other standalone measure.
+        A pooled set across classes is also reported, which follows the same tier preference.
+        Expected values were derived by hand:
+          'link a': min. efficiency FS measure (7.0) is chosen over a higher-priced other measure
+            (14.0) in the same class.
+          'link b': only an ENERGY STAR measure with capital costs scaled to 9.0 is available.
+          'link c': only another measure, scaled to 14.0, is available.
+          Pooled: the minimum efficiency measure (7.0), the lowest tier across all classes.
+        """
+
+        sch = self.test_adopt_scheme_code_bps
+        hv_cap = copy.copy(self.hv_code_bps)
+        hv_cap.brk_vars = ["stock", "energy", "carbon", "energy cost", "capital cost"]
+        meas = self._cap_cost_measures()
+        fs_meas = meas[0]
+        fs_meas.htcl_tech_link = "link a"
+
+        def variant(name, link, min_eff, cap_scale):
+            m = copy.deepcopy(fs_meas)
+            m.name, m.htcl_tech_link = name, link
+            m.min_eff_elec_flag = True if min_eff else None
+            for cmp_key in ["competed", "uncompeted"]:
+                cap = m.markets[sch][cmp_key]["mseg_out_break"]["capital cost"]["efficient"]
+                for blk in cap["CA"].values():
+                    for fuel in blk["Heating (Equip.)"].values():
+                        for yr in fuel.keys():
+                            fuel[yr] *= cap_scale
+            return m
+
+        all_meas = meas + [
+            variant("sample ESTAR FS measure", "link b", False, 9.0 / 7.0),
+            variant("sample other FS measure a", "link a", False, 2.0),
+            variant("sample other FS measure c", "link c", False, 2.0)]
+        a_run = run.Engine(hv_cap, self.opts, all_meas,
+                           energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                           brkout="basic")
+        out = a_run.sum_unit_elec_cost("CA", "Commercial (New)", "new", sch, ["2009", "2010"])
+        self.dict_check(
+            {"by_link": {
+                "link a": {"Heating (Equip.)": {"2009": 7.0, "2010": 7.0}},
+                "link b": {"Heating (Equip.)": {"2009": 9.0, "2010": 9.0}},
+                "link c": {"Heating (Equip.)": {"2009": 14.0, "2010": 14.0}}},
+             "pooled": {"Heating (Equip.)": {"2009": 7.0, "2010": 7.0}}}, out)
+
+        # A year without electric stock takes the unit cost of the nearest year with stock
+        for cmp_key in ["competed", "uncompeted"]:
+            brk = all_meas[0].markets[sch][cmp_key]["mseg_out_break"]
+            for var in ["stock", "capital cost"]:
+                brk[var]["efficient"]["CA"]["Commercial (New)"]["Heating (Equip.)"][
+                    "Electric"]["2009"] = 0
+        a_run = run.Engine(hv_cap, self.opts, all_meas,
+                           energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                           brkout="basic")
+        out = a_run.sum_unit_elec_cost("CA", "Commercial (New)", "new", sch, ["2009", "2010"])
+        self.dict_check({"2009": 7.0, "2010": 7.0}, out["by_link"]["link a"]["Heating (Equip.)"])
+
+        # Unit costs are matched to the technology class of the converted measure, with pooled
+        # costs for end uses that the class has no benchmark for
+        e_unit = {"by_link": {"x": {"Heating (Equip.)": {"2009": 1.0}}},
+                  "pooled": {"Heating (Equip.)": {"2009": 5.0}, "Water Heating": {"2009": 6.0}}}
+        sel = run.Engine._e_unit_for_measure
+        self.dict_check({"Heating (Equip.)": {"2009": 1.0}, "Water Heating": {"2009": 6.0}},
+                        sel(e_unit, types.SimpleNamespace(htcl_tech_link="x")))
+        self.dict_check({"Heating (Equip.)": {"2009": 5.0}, "Water Heating": {"2009": 6.0}},
+                        sel(e_unit, types.SimpleNamespace(htcl_tech_link="y")))
+        self.assertIsNone(sel(None, types.SimpleNamespace(htcl_tech_link="x")))
+
+    def test_code_bps_capcost_priced_when_units_added(self):
+        """Test that converted units are priced at the unit cost in the year they are added.
+
+        A new building code requiring 50% onsite reduction (no efficiency target) converts half of
+        the furnace stock to electric. Converted units are priced at the electric benchmark unit
+        cost (7.0 in 2009) and the cost is cumulative: units added in a given year are priced at
+        that year's unit cost and units already converted are not re-priced when the unit cost
+        changes. When the converted units fall, cost is removed at the average price paid.
+        The furnace measure has efficient stock of 5 (2.5 units convert), efficient capital cost
+        of 35 and baseline capital cost of 20 in both years, unless noted. Expected values were
+        derived by hand (efficient electric cost, then baseline non-electric cost, for 2009/2010):
+          1) Unit cost doubles to 14.0 in 2010 with no new units: (17.5, 17.5) (not re-priced to
+             35). Baseline is 0.5 * 20 = 10 each year.
+          2) Furnace stock and costs double in 2010 (5 units convert, 2.5 added) at 14.0:
+             2009 is 2.5 * 7.0 = 17.5 and 2010 is 17.5 + 2.5 * 14.0 = 52.5. Baseline is 10 in
+             2009 and 0.5 * 40 = 20 in 2010.
+          3) Furnace stock and costs halve in 2010 (1.25 units convert) with unit cost doubled:
+             2010 is 17.5 * (1.25 / 2.5) = 8.75. Baseline is 10 in 2009 and 0.5 * 10 = 5 in 2010.
+        """
+
+        sch = self.test_adopt_scheme_code_bps
+        hv_cap = copy.copy(self.hv_code_bps)
+        hv_cap.brk_vars = ["stock", "energy", "carbon", "energy cost", "capital cost"]
+        hv_cap.codes = [
+            {"reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 50, "lag_reduce": 0,
+             "stretch_reduce": 0, "start_yr": 2009, "apply_frac": 1.0, "regu_type": "state",
+             "jurisdiction": "CA"}]
+        hv_cap.bps = []
+
+        def run_case(unit_cost_scale_2010, furnace_scale_2010):
+            meas = self._cap_cost_measures()
+            for cmp_key in ["competed", "uncompeted"]:
+                # Electric benchmark (FS measure) unit cost in 2010
+                fs_brk = meas[0].markets[sch][cmp_key]["mseg_out_break"]
+                fs_node = fs_brk["capital cost"]["efficient"]["CA"]["Commercial (New)"][
+                    "Heating (Equip.)"]["Electric"]
+                fs_node["2010"] *= unit_cost_scale_2010
+                # Furnace measure (converted fuel) stock and costs in 2010
+                fu_brk = meas[1].markets[sch][cmp_key]["mseg_out_break"]
+                for var, cases in [("stock", ["baseline", "efficient"]),
+                                   ("capital cost", ["baseline", "efficient"])]:
+                    for case in cases:
+                        node = fu_brk[var][case]["CA"]["Commercial (New)"]["Heating (Equip.)"][
+                            "Non-Electric"]
+                        node["2010"] *= furnace_scale_2010
+            a_run = run.Engine(hv_cap, self.opts, meas,
+                               energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                               brkout="basic")
+            cdbps_meas = a_run.process_codes_bps(
+                self.opts, sch, self.sample_msegs_sf_data, hv_cap, trim_yrs=False,
+                code_comply_res=1, code_comply_com=1, bps_comply_res=1, bps_comply_com=1,
+                report_stk_units=False, report_stk_costs=True)
+            self.assertEqual(len(cdbps_meas), 1)
+            brk = cdbps_meas[0].markets[sch]["mseg_out_break"]["capital cost"]
+            leaf = ["CA", "Commercial (New)", "Heating (Equip.)"]
+            eff, base = (brk["efficient"], brk["baseline"])
+            for k in leaf:
+                eff, base = eff[k], base[k]
+            return eff["Electric"], base["Non-Electric"]
+
+        for args, exp_eff, exp_base in [
+                ((2.0, 1.0), {"2009": 17.5, "2010": 17.5}, {"2009": 10.0, "2010": 10.0}),
+                ((2.0, 2.0), {"2009": 17.5, "2010": 52.5}, {"2009": 10.0, "2010": 20.0}),
+                ((2.0, 0.5), {"2009": 17.5, "2010": 8.75}, {"2009": 10.0, "2010": 5.0})]:
+            eff_out, base_out = run_case(*args)
+            self.dict_check(exp_eff, eff_out)
+            self.dict_check(exp_base, base_out)
+
+    def _add_cooling_nodes(self, meas, fs_cool_cap=0.0, fs_has_cooling=True):
+        """Add electric cooling end use data to the sample FS benchmark and furnace measures.
+
+        The FS benchmark (measure 0) is a heat pump that replaces the cooling equipment (AC) paired
+        with the converted furnace: its baseline cooling energy/carbon/energy cost is 10 (the AC
+        it replaces) and its efficient-case value is 4 (relative cooling performance of 0.4). Its
+        efficient-case cooling capital cost is 'fs_cool_cap' (zero when the cost of the heat pump
+        is counted in heating). The furnace measure (measure 1) has its own AC: baseline cooling
+        energy/carbon/energy cost of 8 and efficient-case value of 6, and capital cost of 4
+        (baseline) and 6 (efficient).
+        """
+        sch = self.test_adopt_scheme_code_bps
+        for cmp_key in ["competed", "uncompeted"]:
+            for m_ind, m in enumerate(meas[:2]):
+                brk = m.markets[sch][cmp_key]["mseg_out_break"]
+                # Stock is reported only for the heating end use (anchor): zero for cooling
+                for case in ["baseline", "efficient"]:
+                    brk["stock"][case]["CA"]["Commercial (New)"]["Cooling (Equip.)"] = {
+                        "Electric": {"2009": 0, "2010": 0}}
+                for var in ["energy", "carbon", "energy cost", "capital cost"]:
+                    for case in ["baseline", "efficient"]:
+                        if m_ind == 0:
+                            if not fs_has_cooling:
+                                continue
+                            if var == "capital cost":
+                                val = 8.0 if case == "baseline" else fs_cool_cap
+                            else:
+                                val = 10.0 if case == "baseline" else 4.0
+                        else:
+                            if var == "capital cost":
+                                val = 4.0 if case == "baseline" else 6.0
+                            else:
+                                val = 8.0 if case == "baseline" else 6.0
+                        brk[var][case]["CA"]["Commercial (New)"]["Cooling (Equip.)"] = {
+                            "Electric": {"2009": val, "2010": val}}
+
+    def test_sum_unit_elec_cooling(self):
+        """Test cooling performance and cost of electric benchmarks that replace paired cooling.
+
+        For each technology class, the lowest benchmark tier (minimum efficiency, then ENERGY
+        STAR, then other) that reports the cooling equipment it replaces is used. Relative
+        cooling performance is the efficient-case over baseline-case electric cooling data
+        (capped at 1), and capital cost is the efficient-case cooling capital cost per converted
+        (heating) unit. Expected values were derived by hand:
+          'link a': min. efficiency FS measure with cooling 4 / 10 = 0.4 and no cooling cost,
+            chosen over a higher tier measure (0.7) in the same class.
+          'link b': only an ENERGY STAR measure; its cooling cost of 7 over 5 heating units is
+            1.4 per unit, and cooling energy above the replaced equipment's (12 / 10) is capped at 1.
+          Pooled: the minimum efficiency measure (0.4, cost 0), the lowest tier across classes.
+          A measure that reports no cooling does not serve as a benchmark.
+        """
+
+        sch = self.test_adopt_scheme_code_bps
+        hv_cap = copy.copy(self.hv_code_bps)
+        hv_cap.brk_vars = ["stock", "energy", "carbon", "energy cost", "capital cost"]
+        hv_cap.out_break_enduses = {"Heating (Equip.)": ["heating"], "Cooling (Equip.)": ["cooling"]}
+        meas = self._cap_cost_measures()
+        self._add_cooling_nodes(meas)
+        fs_meas = meas[0]
+        fs_meas.htcl_tech_link = "link a"
+
+        def variant(name, link, min_eff, eff_cool, cap_cool):
+            m = copy.deepcopy(fs_meas)
+            m.name, m.htcl_tech_link = name, link
+            m.min_eff_elec_flag = True if min_eff else None
+            for cmp_key in ["competed", "uncompeted"]:
+                brk = m.markets[sch][cmp_key]["mseg_out_break"]
+                for var in ["energy", "carbon", "energy cost", "capital cost"]:
+                    nd = brk[var]["efficient"]["CA"]["Commercial (New)"]["Cooling (Equip.)"][
+                        "Electric"]
+                    for yr in nd.keys():
+                        nd[yr] = cap_cool if var == "capital cost" else eff_cool
+            return m
+
+        no_cool = variant("sample FS measure without cooling", "link d", False, 4.0, 0.0)
+        for cmp_key in ["competed", "uncompeted"]:
+            for var in ["energy", "carbon", "energy cost", "capital cost"]:
+                for case in ["baseline", "efficient"]:
+                    no_cool.markets[sch][cmp_key]["mseg_out_break"][var][case]["CA"][
+                        "Commercial (New)"]["Cooling (Equip.)"] = {}
+        all_meas = meas + [
+            variant("sample other FS measure a", "link a", False, 7.0, 0.0),
+            variant("sample ESTAR FS measure", "link b", False, 12.0, 7.0),
+            no_cool]
+        all_meas[3].name = "sample ESTAR FS measure"
+        a_run = run.Engine(hv_cap, self.opts, all_meas,
+                           energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                           brkout="basic")
+        out = a_run.sum_unit_elec_cooling("CA", "Commercial (New)", "new", sch, ["2009", "2010"])
+
+        def exp(ratio, cap):
+            return {"ratio": {v: {"2009": ratio, "2010": ratio} for v in [
+                "energy", "carbon", "energy cost"]}, "capital cost": {"2009": cap, "2010": cap}}
+
+        self.dict_check({"by_link": {"link a": exp(0.4, 0.0), "link b": exp(1.0, 1.4)},
+                         "pooled": exp(0.4, 0.0)}, out)
+
+    def test_code_bps_linked_cooling_converted(self):
+        """Test that cooling equipment paired with converted fossil heating is also converted.
+
+        A new building code requiring 50% onsite reduction converts half (f = 0.5, 2.5 of 5
+        units) of the furnace measure's heating units to electric; the AC paired with the furnace
+        is replaced by the electric benchmark (heat pump), whose cooling energy is 0.4 times that
+        of the equipment it replaces (see _add_cooling_nodes) and whose cooling capital cost per
+        converted heating unit is 0 (cost counted in heating) or, in a second case, 7 / 5 = 1.4.
+        Expected cooling end use values, derived by hand (same in both years):
+          Furnace measure energy (and carbon, energy cost): baseline 8 - 0.5 * 6 = 5, efficient
+            6 - 0.5 * 6 = 3. Code measure: baseline 0.5 * 6 = 3, efficient 3 * 0.4 = 1.2.
+          Furnace measure capital cost: baseline 4 - 0.5 * 4 = 2, efficient 6 - 0.5 * 6 = 3.
+            Code measure: baseline 0.5 * 4 = 2; efficient 2.5 * 0 = 0 (or 2.5 * 1.4 = 3.5).
+          Without a benchmark that reports cooling, the paired cooling equipment is unchanged.
+        """
+
+        sch = self.test_adopt_scheme_code_bps
+        hv_cap = copy.copy(self.hv_code_bps)
+        hv_cap.brk_vars = ["stock", "energy", "carbon", "energy cost", "capital cost"]
+        hv_cap.out_break_enduses = {"Heating (Equip.)": ["heating"], "Cooling (Equip.)": ["cooling"]}
+        hv_cap.codes = [
+            {"reg": "CA", "bldg": "Commercial (New)", "onsite_reduce": 50, "lag_reduce": 0,
+             "stretch_reduce": 0, "start_yr": 2009, "apply_frac": 1.0, "regu_type": "state",
+             "jurisdiction": "CA"}]
+        hv_cap.bps = []
+        leaf = ["CA", "Commercial (New)", "Cooling (Equip.)", "Electric"]
+
+        def run_case(fs_cool_cap, fs_has_cooling=True):
+            meas = self._cap_cost_measures()
+            self._add_cooling_nodes(meas, fs_cool_cap, fs_has_cooling)
+            a_run = run.Engine(hv_cap, self.opts, meas,
+                               energy_out=["fossil_equivalent", "NA", "NA", "NA", "NA"],
+                               brkout="basic")
+            cdbps_meas = a_run.process_codes_bps(
+                self.opts, sch, self.sample_msegs_sf_data, hv_cap, trim_yrs=False,
+                code_comply_res=1, code_comply_com=1, bps_comply_res=1, bps_comply_com=1,
+                report_stk_units=False, report_stk_costs=True)
+            self.assertEqual(len(cdbps_meas), 1)
+
+            def pull(brk, var, case):
+                nd = brk[var][case]
+                for k in leaf:
+                    nd = nd[k]
+                return nd
+            furn = meas[1].markets[sch]["competed"]["mseg_out_break"]
+            code = cdbps_meas[0].markets[sch]["mseg_out_break"]
+            return furn, code, pull
+
+        # Case 1: cooling cost counted in heating, so no cooling cost for the converted units
+        furn, code, pull = run_case(0.0)
+        for var in ["energy", "carbon", "energy cost"]:
+            self.dict_check({"2009": 5.0, "2010": 5.0}, pull(furn, var, "baseline"))
+            self.dict_check({"2009": 3.0, "2010": 3.0}, pull(furn, var, "efficient"))
+            self.dict_check({"2009": 3.0, "2010": 3.0}, pull(code, var, "baseline"))
+            self.dict_check({"2009": 1.2, "2010": 1.2}, pull(code, var, "efficient"))
+        self.dict_check({"2009": 2.0, "2010": 2.0}, pull(furn, "capital cost", "baseline"))
+        self.dict_check({"2009": 3.0, "2010": 3.0}, pull(furn, "capital cost", "efficient"))
+        self.dict_check({"2009": 2.0, "2010": 2.0}, pull(code, "capital cost", "baseline"))
+        self.dict_check({"2009": 0.0, "2010": 0.0}, pull(code, "capital cost", "efficient"))
+        # Case 2: benchmark carries cooling capital cost per heating unit of 1.4
+        furn, code, pull = run_case(7.0)
+        self.dict_check({"2009": 3.5, "2010": 3.5}, pull(code, "capital cost", "efficient"))
+        # Case 3: no benchmark reports cooling, so paired cooling equipment is left unchanged
+        furn, code, pull = run_case(0.0, fs_has_cooling=False)
+        for var, base, eff in [("energy", 8.0, 6.0), ("capital cost", 4.0, 6.0)]:
+            self.dict_check({"2009": base, "2010": base}, pull(furn, var, "baseline"))
+            self.dict_check({"2009": eff, "2010": eff}, pull(furn, var, "efficient"))
 
     def test_code_bps_stacked_policies(self):
         """Test stacked state level-up and distinct local code/BPS policies without over-netting.
@@ -29437,10 +29775,10 @@ class CodesBPSTest(unittest.TestCase, CommonMethods, Constants):
                 "energy"]["total"])
         for idx, exp in enumerate(self.code_bps_meas_out):
             self.dict_check(exp, cdbps_lvl[idx].markets[sch]["master_mseg"]["energy"]["total"])
-        self.dict_check({"baseline": {"2009": 17.5, "2010": 17.5},
+        self.dict_check({"baseline": {"2009": 10.0, "2010": 10.0},
                          "efficient": {"2009": 30.625, "2010": 30.625}},
                         cdbps_lvl[0].markets[sch]["master_mseg"]["cost"]["stock"]["total"])
-        self.dict_check({"baseline": {"2009": 0, "2010": 14.0},
+        self.dict_check({"baseline": {"2009": 0, "2010": 8.0},
                          "efficient": {"2009": 0, "2010": 42.5}},
                         cdbps_lvl[1].markets[sch]["master_mseg"]["cost"]["stock"]["total"])
 

@@ -7238,6 +7238,21 @@ class Engine(object):
                                 codes_res_measure, codes_com_measure,
                                 bps_res_measure, bps_com_measure):
         """Run Stage 1 (onsite conversions) and Stage 2 (EUI/energy cuts) across parsed policies."""
+        # Snapshot energy and capital cost sums per unique segment/cutoff before any onsite
+        # conversions, to set the average incremental capital cost of energy savings used in Stage
+        # 2. This keeps that cost independent of how Stage 1 reallocates converted units (and their
+        # baseline and efficient costs, which are on different cost bases) between the existing
+        # measures and the code/BPS measures
+        pre_onsite_sums = {}
+        for p in parsed_policies:
+            if p["impact_thres_tyr"] == 0:
+                continue
+            sum_key = (
+                p["code_std_flag"], p["reg"], p["bldg"], p["vint"], p["prior_yr_rmv"])
+            if sum_key not in pre_onsite_sums:
+                pre_onsite_sums[sum_key] = self.sum_energy_and_cost_data(
+                    p["reg"], p["bldg"], p["vint"], adopt_scheme, p["prior_yr_rmv"], [])
+
         # Stage 1: Apply all onsite emissions reduction (electrification) requirements across
         # policies first, so stacked electrification provisions do not operate on energy pools
         # already shrunk by earlier energy/EUI reductions and Stage 2 EUI/stretch checks reflect
@@ -7312,11 +7327,18 @@ class Engine(object):
                 for yr in apply_yrs:
                     if yr not in onsite_times_apply_fracs:
                         onsite_times_apply_fracs[yr] = onsite_times_apply_fracs[end_yr_cap]
+            # Determine per-unit capital costs of electric benchmark measures by technology class,
+            # used to price units converted to electric in the capital cost calculations
+            e_unit = self.sum_unit_elec_cost(reg, bldg, vint, adopt_scheme, apply_yrs)
+            # Determine the cooling performance and capital cost of the electric benchmark
+            # measures (heat pumps) that replace the cooling equipment (e.g., AC) paired with
+            # converted fossil heating equipment
+            cool_unit = self.sum_unit_elec_cooling(reg, bldg, vint, adopt_scheme, apply_yrs)
             # Apply the effects of the onsite reduction
             self.apply_code_bps_impacts(
                 reg, bldg, vint, adopt_scheme, apply_yrs, onsite_times_apply_fracs,
                 None, rel_elec_eff, prior_yr_rmv, m_cdbps, focus_yrs,
-                res_focus, end_yr_cap=end_yr_cap)
+                res_focus, end_yr_cap=end_yr_cap, e_unit=e_unit, cool_unit=cool_unit)
 
         # Snapshot post-Stage-1 (post-electrification, pre-energy-reduction) energy and capital
         # cost sums per unique segment/cutoff so stacked Stage 2 energy/EUI policies measure
@@ -7354,16 +7376,18 @@ class Engine(object):
                     "prior_yr_rmv", "bench_yr_fin", "impact_thres"]]
             energy_capcost_sums = pre_energy_reduce_sums[(
                 code_std_flag, reg, bldg, vint, prior_yr_rmv)]
+            # Sums before any onsite conversions, used to set incremental capital costs below
+            inc_capcost_sums = pre_onsite_sums[(code_std_flag, reg, bldg, vint, prior_yr_rmv)]
 
             # Calculate average incremental capital cost of energy savings across energy-saving
-            # non-reference-case measures in the segment, floored at zero; if a year has no
-            # positive energy savings, carry forward the most recent positive-savings year's
-            # incremental cost (or default to zero if none exists)
-            if "capital cost" in energy_capcost_sums:
+            # non-reference-case measures in the segment (before any onsite conversions), floored
+            # at zero; if a year has no positive energy savings, carry forward the most recent
+            # positive-savings year's incremental cost (or default to zero if none exists)
+            if "capital cost" in inc_capcost_sums:
                 inc_capcost = {}
                 last_pos_inc_capcost = 0.0
-                inc_e = energy_capcost_sums["inc_capcost_energy"]
-                inc_c = energy_capcost_sums["capital cost"]
+                inc_e = inc_capcost_sums["inc_capcost_energy"]
+                inc_c = inc_capcost_sums["capital cost"]
                 for yr in self.handyvars.aeo_years:
                     denom = inc_e["baseline"][yr] - inc_e["efficient"][yr]
                     if denom > 0:
@@ -7510,7 +7534,7 @@ class Engine(object):
     def apply_code_bps_impacts(
             self, reg, bldg, vint, adopt_scheme, apply_yrs, onsite_times_apply_fracs,
             add_energy_times_apply_fracs, rel_elec_eff, prior_yr_rmv, m_cdbps,
-            focus_yrs, res_focus, inc_capcost=False, end_yr_cap=None):
+            focus_yrs, res_focus, inc_capcost=False, end_yr_cap=None, e_unit=None, cool_unit=None):
         """Apply both onsite emissions and energy reduction impacts of code/BPS.
 
         Args:
@@ -7532,8 +7556,19 @@ class Engine(object):
             res_focus (str): Flag for whether current building type is residential (or not).
             inc_capcost (boolean): Flag for incremental efficiency cost counting.
             end_yr_cap (int or NoneType): Flag for end year cap on new building codes.
+            e_unit (dict or NoneType): Per-unit electric capital cost of fuel switching benchmark
+                measures (see sum_unit_elec_cost), by technology link and end use; when available,
+                capital costs of units converted to electric are set directly from these unit
+                costs rather than from a ratio of cumulative costs.
+            cool_unit (dict or NoneType): Cooling performance and per-unit capital cost of the
+                electric benchmark measures that replace cooling equipment paired with converted
+                fossil heating equipment (see sum_unit_elec_cooling).
         """
 
+        # Reset the record of units converted by the onsite reduction (stock) pass of the current
+        # policy; this record is used to price converted units in the capital cost pass below,
+        # and must not carry over from a previous policy
+        self._cdbps_conv_units = {}
         # Set shorthands for applicable code/BPS measure region, building type/vintage, and end use
         # breakout categories; these will be updated as the measure is adjusted below
         cdbps_regs, cdbps_bldgs, cdbps_eus = [
@@ -7667,7 +7702,10 @@ class Engine(object):
                         cdbps_regs, cdbps_bldgs, cdbps_eus, focus_yrs, reg, bldg, vint, meas_fuel,
                         meas_eus, res_focus, meas_gap_fracs, cdbps_gap_fracs, adopt_scheme,
                         end_yr_cap=end_yr_cap, meas_tech=meas_tech, exog_eus=exog_eus,
-                        meas_id=id(m))
+                        meas_id=id(m),
+                        e_unit=(self._e_unit_for_measure(e_unit, m)
+                                if brk_var == "capital cost" else None),
+                        cool_unit=self._cool_unit_for_measure(cool_unit, m))
                 # Apply any additional energy reduction requirements, leveraging data shorthands
                 # above. Note that stock and stock cost totals are currently unadjusted for energy
                 # code reductions, such that per unit energy/carb/energy cost will be reduced and
@@ -7710,7 +7748,8 @@ class Engine(object):
             reg, bldg, apply_yrs, onsite_times_apply_fracs, rel_elec_eff,
             prior_yr_rmv, var, cdbps_regs, cdbps_bldgs, cdbps_eus, focus_yrs, reg_in, bldg_in,
             vint_in, meas_fuel, meas_eus, res_focus, meas_gap_fracs, cdbps_gap_fracs, adopt_scheme,
-            end_yr_cap=None, meas_tech=None, exog_eus=None, meas_id=None):
+            end_yr_cap=None, meas_tech=None, exog_eus=None, meas_id=None, e_unit=None,
+            cool_unit=None):
         """Apply onsite emissions reductions required via code/BPS.
 
         Args:
@@ -7752,6 +7791,13 @@ class Engine(object):
             cdbps_gap_frac (dict): Code/BPS measure ComStock gap shape weight.
             adopt_scheme (string): Assumed consumer adoption scenario.
             end_yr_cap (int or NoneType): Flag for end year cap on new building codes.
+            e_unit (dict or NoneType): Per-unit capital cost of electric benchmark measures by end
+                use and year, for pricing converted units in the capital cost pass (None for all
+                other metrics, or when unavailable, in which case the ratio approach is used).
+            cool_unit (dict or NoneType): Cooling performance ratios (by metric) and capital cost per
+                converted heating unit of the electric benchmark measures that replace cooling
+                equipment paired with the converted fossil heating equipment (None when
+                unavailable, in which case the paired cooling equipment is left unchanged).
         """
 
         meas_is_wood_or_hp = (
@@ -7851,6 +7897,29 @@ class Engine(object):
                                 (stk_conv_prev.get(yr, 0) if stk_conv_prev else 0)))
                             if convert_fossil[yr] > avail_base:
                                 convert_fossil[yr] = avail_base
+                        # Amount removed from the baseline case node of the existing measure;
+                        # defaults to the same amount as removed from the efficient case node (see
+                        # capital cost handling below for the exception)
+                        rm_base = convert_fossil
+                        # In the stock pass, record the number of converted units and the fraction
+                        # of the efficient-case stock node that they represent, for use in pricing
+                        # the converted units in the subsequent capital cost pass for this same
+                        # policy/measure/segment
+                        if var == "stock" and meas_id is not None:
+                            conv_units_rec = getattr(self, "_cdbps_conv_units", None)
+                            if conv_units_rec is None:
+                                conv_units_rec = {}
+                                self._cdbps_conv_units = conv_units_rec
+                            conv_rec = {}
+                            for yr in apply_yrs:
+                                stk_avail = max(0, (
+                                    eff_by_yr[yr] -
+                                    (stk_conv_prev.get(yr, 0) if stk_conv_prev else 0)))
+                                conv_rec[yr] = (
+                                    convert_fossil[yr],
+                                    min(1.0, convert_fossil[yr] / stk_avail) if stk_avail > 0
+                                    else 0.0)
+                            conv_units_rec[(meas_id, reg, bldg, eu, fossil_fuel)] = conv_rec
                         if stk_conv_prev is not None:
                             for yr in [a_y for a_y in apply_yrs if a_y in focus_yrs]:
                                 stk_conv_prev[yr] = stk_conv_prev.get(yr, 0) + convert_fossil[yr]
@@ -7924,6 +7993,39 @@ class Engine(object):
                             added_elec_base = {yr: convert_fossil[yr] * 1 for yr in apply_yrs}
                             added_elec_eff = {
                                 yr: convert_fossil[yr] * rel_elec_eff[eu][yr] for yr in apply_yrs}
+                            # Capital cost of converted units: price the converted units directly
+                            # at the unit cost of the electric benchmark measure for the same
+                            # technology class (which includes any incentives and electric upgrade
+                            # costs). The converted share of each of the existing measure's
+                            # capital cost nodes is removed from the node itself (such that the
+                            # baseline and efficient nodes each keep their own cost basis); the
+                            # code/BPS measure carries the removed baseline cost as its baseline,
+                            # and the units converted x electric unit cost as its efficient cost.
+                            # Fall back to the ratio approach when unit cost data or records of the
+                            # converted units are unavailable for the segment.
+                            if var == "capital cost" and e_unit is not None and \
+                                    meas_id is not None:
+                                e_unit_eu = e_unit.get(eu)
+                                conv_rec = (getattr(self, "_cdbps_conv_units", None) or {}).get(
+                                    (meas_id, reg, bldg, eu, fossil_fuel))
+                                if e_unit_eu is not None and conv_rec is not None:
+                                    cap_eff_nd = brk_dat_eff[reg][bldg][eu][fossil_fuel]
+                                    cap_base_nd = brk_dat_base[reg][bldg][eu][fossil_fuel]
+                                    convert_fossil = {
+                                        yr: conv_rec[yr][1] * cap_eff_nd[yr] for yr in apply_yrs}
+                                    rm_base = {
+                                        yr: conv_rec[yr][1] * cap_base_nd[yr] for yr in apply_yrs}
+                                    added_elec_base = {yr: rm_base[yr] for yr in apply_yrs}
+                                    # Price only the units added in each year at that year's unit
+                                    # cost, and accumulate over time (the units converted in a
+                                    # given year are the cumulative total of those converted by
+                                    # that year). When the converted units fall (e.g.,
+                                    # due to competition transfers of the underlying stock), cost
+                                    # is removed at the average price already paid for the units
+                                    # held, such that the cost always tracks the units in place.
+                                    added_elec_eff = self._price_added_units(
+                                        {yr: conv_rec[yr][0] for yr in apply_yrs}, e_unit_eu,
+                                        apply_yrs)
                             # Shorthand for code/BPS savings breakout data to update (if applicable,
                             # note that the stock metric won't have this), distinguished
                             # by the same fuels as for the base/eff data above
@@ -7973,7 +8075,7 @@ class Engine(object):
                                 # Remove stock/energy/carbon/cost from the fossil breakout and
                                 # master data of the existing measure
                                 brk_dat_base[reg][bldg][eu][fossil_fuel][yr] -= \
-                                    convert_fossil[yr]
+                                    rm_base[yr]
                                 brk_dat_eff[reg][bldg][eu][fossil_fuel][yr] -= \
                                     convert_fossil[yr]
                                 # Update efficient-captured energy breakout (if available) to ensure
@@ -8000,7 +8102,7 @@ class Engine(object):
                                         brk_dat_eff_capt_env[reg][bldg][eu][fossil_fuel][yr] = \
                                             brk_dat_eff_capt[reg][bldg][eu][
                                                 fossil_fuel][yr] * capt_env_eqp_ratio
-                                mast_dat_base[yr] -= convert_fossil[yr]
+                                mast_dat_base[yr] -= rm_base[yr]
                                 mast_dat_eff[yr] -= convert_fossil[yr]
                                 # Note: no change to original measure savings (additional savings
                                 # from conversion are accounted for in the codes/BPS measures)
@@ -8035,6 +8137,181 @@ class Engine(object):
                                     [reg, bldg, eu]):
                                 if cdbps_update not in cdbps_orig:
                                     cdbps_orig.append(cdbps_update)
+
+        # Cooling equipment paired with converted fossil heating equipment (e.g., the AC that goes
+        # with a furnace) is replaced by the electric equipment (heat pump) the heating equipment is
+        # converted to; convert the paired cooling equipment's cost and energy along with it
+        if cool_unit is not None and var != "stock" and meas_id is not None and \
+                not meas_is_wood_or_hp:
+            self.apply_linked_cooling_conversion(
+                var, reg, bldg, apply_yrs, focus_yrs, meas_id, cool_unit, brk_dat_eff,
+                brk_dat_eff_capt, brk_dat_eff_capt_env, brk_dat_base, mast_dat_eff, mast_dat_base,
+                brk_dat_cdbps_eff, brk_dat_cdbps_base, brk_dat_cdbps_save, mast_dat_cdbps_eff,
+                mast_dat_cdbps_base, mast_dat_cdbps_save, cdbps_regs, cdbps_bldgs, cdbps_eus,
+                meas_gap_fracs, cdbps_gap_fracs)
+
+    def apply_linked_cooling_conversion(
+            self, var, reg, bldg, apply_yrs, focus_yrs, meas_id, cool_unit, brk_dat_eff,
+            brk_dat_eff_capt, brk_dat_eff_capt_env, brk_dat_base, mast_dat_eff, mast_dat_base,
+            brk_dat_cdbps_eff, brk_dat_cdbps_base, brk_dat_cdbps_save, mast_dat_cdbps_eff,
+            mast_dat_cdbps_base, mast_dat_cdbps_save, cdbps_regs, cdbps_bldgs, cdbps_eus,
+            meas_gap_fracs, cdbps_gap_fracs):
+        """Convert cooling equipment paired with converted fossil heating equipment.
+
+        Notes:
+            Fossil heating equipment that is converted to electric by code/BPS is typically paired
+            with electric cooling equipment (e.g., a furnace with an AC) in the same measure, and
+            is replaced by a heat pump that serves both end uses. The cost of the heat pump is
+            counted in the heating end use, such that the paired cooling equipment is also removed
+            by the conversion. The share of the measure's cooling end use data that corresponds to
+            the converted heating units is therefore moved to the code/BPS measure: its cost is
+            removed from the efficient case and replaced with the (typically zero) cost of the
+            benchmark heat pump's cooling end use, and its energy is set to the cooling energy of
+            the benchmark heat pump relative to the cooling equipment it replaces.
+
+        Args:
+            var (str): Metric being updated (energy, carbon, energy cost, or capital cost).
+            reg (str): Region name used for current mseg in Scout breakout data.
+            bldg (str): Building type and vintage name used for current mseg in breakout data.
+            apply_yrs (list): Applicable years range for code/BPS policy.
+            focus_yrs (list): Years to report the output data for.
+            meas_id (int): Identifier of the existing measure the conversions are recorded for.
+            cool_unit (dict): Cooling performance ratios and capital cost per converted heating
+                unit of the electric benchmark (see sum_unit_elec_cooling).
+            brk_dat_eff (dict): Efficient breakouts for the existing measure.
+            brk_dat_eff_capt (dict): Efficient-captured energy breakouts for the existing measure.
+            brk_dat_eff_capt_env (dict): Efficient-captured-envelope breakouts for the measure.
+            brk_dat_base (dict): Baseline breakouts for the existing measure.
+            mast_dat_eff (dict): Master efficient data for the existing measure.
+            mast_dat_base (dict): Master baseline data for the existing measure.
+            brk_dat_cdbps_eff (dict): Efficient breakouts for the code/BPS measure.
+            brk_dat_cdbps_base (dict): Baseline breakouts for the code/BPS measure.
+            brk_dat_cdbps_save (dict): Savings breakouts for the code/BPS measure (None if N/A).
+            mast_dat_cdbps_eff (dict): Master efficient data for the code/BPS measure.
+            mast_dat_cdbps_base (dict): Master baseline data for the code/BPS measure.
+            mast_dat_cdbps_save (dict): Master savings data for the code/BPS measure (None if N/A).
+            cdbps_regs (list): Applicable region categories for codes/BPS measure.
+            cdbps_bldgs (list): Applicable building type/vintage categories for codes/BPS measure.
+            cdbps_eus (list): Applicable end use categories for codes/BPS measure.
+            meas_gap_fracs (dict or None): Measure ComStock gap shape weight.
+            cdbps_gap_fracs (dict): Code/BPS measure ComStock gap shape weight.
+        """
+
+        cool_eu, heat_eu, elec_key = ["Cooling (Equip.)", "Heating (Equip.)", "Electric"]
+        first_yr = self.handyvars.aeo_years[0]
+        # Existing measure data for the paired cooling equipment: both fuel breakouts and an
+        # electric node are required
+        try:
+            eff_nd, base_nd = [x[reg][bldg][cool_eu][elec_key] for x in [brk_dat_eff, brk_dat_base]]
+        except KeyError:
+            return
+        if first_yr not in eff_nd.keys() or first_yr not in base_nd.keys():
+            return
+        # Fraction of the measure's heating units converted (across fossil fuels), by year
+        recs = [v for k, v in (getattr(self, "_cdbps_conv_units", None) or {}).items() if (
+            k[0] == meas_id and k[1] == reg and k[2] == bldg and k[3] == heat_eu)]
+        if not recs:
+            return
+        conv_units, conv_frac = ({}, {})
+        for yr in apply_yrs:
+            units = sum(r[yr][0] for r in recs)
+            avail = sum(r[yr][0] / r[yr][1] for r in recs if r[yr][1] > 0)
+            conv_units[yr] = units
+            conv_frac[yr] = min(1.0, units / avail) if avail > 0 else 0.0
+        # Determine the amounts removed from the existing measure and added to the code/BPS measure
+        if var == "capital cost":
+            cost_unit = cool_unit.get("capital cost")
+            if cost_unit is None:
+                return
+            rm_base = {yr: conv_frac[yr] * base_nd[yr] for yr in apply_yrs}
+            convert = {yr: conv_frac[yr] * eff_nd[yr] for yr in apply_yrs}
+            added_base = dict(rm_base)
+            added_eff = self._price_added_units(conv_units, cost_unit, apply_yrs)
+        else:
+            ratio = cool_unit.get("ratio", {}).get(var)
+            if ratio is None:
+                return
+            convert = {yr: conv_frac[yr] * eff_nd[yr] for yr in apply_yrs}
+            rm_base = dict(convert)
+            added_base = dict(convert)
+            added_eff = {yr: convert[yr] * ratio[yr] for yr in apply_yrs}
+        # Initialize code/BPS measure data for the cooling end use, if needed
+        if len(brk_dat_cdbps_base[reg][bldg][cool_eu][elec_key].keys()) == 0:
+            for yr in focus_yrs:
+                brk_dat_cdbps_base[reg][bldg][cool_eu][elec_key][yr] = 0
+        if len(brk_dat_cdbps_eff[reg][bldg][cool_eu][elec_key].keys()) == 0:
+            for yr in focus_yrs:
+                brk_dat_cdbps_eff[reg][bldg][cool_eu][elec_key][yr] = 0
+        if brk_dat_cdbps_save is not None and len(
+                brk_dat_cdbps_save[reg][bldg][cool_eu][elec_key].keys()) == 0:
+            for yr in focus_yrs:
+                brk_dat_cdbps_save[reg][bldg][cool_eu][elec_key][yr] = 0
+        if len(mast_dat_cdbps_base.keys()) == 0:
+            for yr in focus_yrs:
+                mast_dat_cdbps_base[yr], mast_dat_cdbps_eff[yr] = (0 for n in range(2))
+                if mast_dat_cdbps_save is not None:
+                    mast_dat_cdbps_save[yr] = 0
+        for yr in [a_y for a_y in apply_yrs if a_y in focus_yrs]:
+            # Remove the converted share from the existing measure
+            base_nd[yr] -= rm_base[yr]
+            eff_nd[yr] -= convert[yr]
+            # Keep efficient-captured energy (if available) from exceeding the adjusted efficient
+            # energy use, preserving the ratio of captured envelope energy
+            if brk_dat_eff_capt and brk_dat_eff_capt[reg][bldg][cool_eu][elec_key][yr] > eff_nd[yr]:
+                capt_nd = brk_dat_eff_capt[reg][bldg][cool_eu][elec_key]
+                capt_env_ratio = (
+                    brk_dat_eff_capt_env[reg][bldg][cool_eu][elec_key][yr] / capt_nd[yr]
+                    if brk_dat_eff_capt_env and capt_nd[yr] != 0 else None)
+                capt_nd[yr] = eff_nd[yr]
+                if capt_env_ratio:
+                    brk_dat_eff_capt_env[reg][bldg][cool_eu][elec_key][yr] = \
+                        capt_nd[yr] * capt_env_ratio
+            mast_dat_base[yr] -= rm_base[yr]
+            mast_dat_eff[yr] -= convert[yr]
+            # Add the converted share to the code/BPS measure
+            brk_dat_cdbps_base[reg][bldg][cool_eu][elec_key][yr] += added_base[yr]
+            brk_dat_cdbps_eff[reg][bldg][cool_eu][elec_key][yr] += added_eff[yr]
+            if meas_gap_fracs and bldg in meas_gap_fracs.keys() and bldg in cdbps_gap_fracs.keys():
+                cdbps_gap_fracs[bldg]["total"][yr] += added_base[yr]
+                cdbps_gap_fracs[bldg]["gap"][yr] += added_base[yr] * meas_gap_fracs[bldg][yr]
+            if brk_dat_cdbps_save is not None:
+                brk_dat_cdbps_save[reg][bldg][cool_eu][elec_key][yr] += (
+                    added_base[yr] - added_eff[yr])
+            mast_dat_cdbps_base[yr] += added_base[yr]
+            mast_dat_cdbps_eff[yr] += added_eff[yr]
+            if mast_dat_cdbps_save is not None:
+                mast_dat_cdbps_save[yr] += added_base[yr] - added_eff[yr]
+        for cdbps_orig, cdbps_update in zip(
+                [cdbps_regs, cdbps_bldgs, cdbps_eus], [reg, bldg, cool_eu]):
+            if cdbps_update not in cdbps_orig:
+                cdbps_orig.append(cdbps_update)
+
+    @staticmethod
+    def _price_added_units(units, unit_cost, apply_yrs):
+        """Calculate the cumulative cost of converted units, pricing only units added each year.
+
+        Units added in a given year are priced at that year's unit cost, so a change in unit cost
+        does not re-price units converted earlier. When the converted units fall, cost is removed
+        at the average price already paid for the units held, such that cost tracks units in place.
+
+        Args:
+            units (dict): Cumulative converted units by year.
+            unit_cost (dict): Unit cost by year.
+            apply_yrs (list): Applicable years (ascending).
+
+        Returns:
+            Cumulative cost of the converted units by year.
+        """
+        cost, cum_cost, held_units = {}, 0.0, 0.0
+        for yr in apply_yrs:
+            units_yr = units[yr]
+            if units_yr > held_units:
+                cum_cost += (units_yr - held_units) * unit_cost[yr]
+            elif units_yr < held_units:
+                cum_cost *= (units_yr / held_units)
+            held_units = units_yr
+            cost[yr] = cum_cost
+        return cost
 
     def apply_energy_reduce(
             self, brk_dat_eff, brk_dat_eff_capt, brk_dat_eff_capt_env, brk_dat_base, brk_dat_save,
@@ -8561,6 +8838,249 @@ class Engine(object):
                 _accum_meas_eu(m, eu_filter={eu}, adjust_backup=True)
 
         return rel_elec_eff_init
+
+    def sum_unit_elec_cost(self, reg, bldg, vint, adopt_scheme, apply_yrs):
+        """Find per-unit capital costs of electric fuel switching benchmarks by technology class.
+
+        The capital cost of units converted to electric by code/BPS onsite emissions reductions is
+        set from the unit cost (efficient-case electric capital cost per unit of efficient-case
+        electric stock, taken from the same breakout node, such that cost and stock bases always
+        match) of benchmark fuel switching measures for the same class of baseline technology.
+        These unit costs reflect any incentives and electric upgrade costs applied to the measure.
+
+        Benchmarks are chosen separately for each technology class (the 'htcl_tech_link' of the
+        measure), end use, and year range: minimum efficiency electric measures when available,
+        otherwise ENERGY STAR level measures, otherwise any other standalone fuel switching measure
+        in the class. A pooled set of unit costs across all classes is also returned, for use when
+        no benchmark exists for the technology class of the measure being converted.
+
+        Args:
+            reg (str): Region name used in Scout input measure definitions for current mseg.
+            bldg (str): Building type name used in Scout input measure defs. for current mseg.
+            vint (str): Building vintage name used in Scout input measure defs. for current mseg.
+            adopt_scheme (string): Assumed consumer adoption scenario.
+            apply_yrs (list): Applicable years range for code/BPS policy.
+
+        Returns:
+            Dict with 'by_link' (technology class -> end use -> year -> unit cost) and 'pooled'
+            (end use -> year -> unit cost), or None if capital costs are not reported.
+        """
+        if "capital cost" not in self.handyvars.brk_vars:
+            return None
+        aeo_years = self.handyvars.aeo_years
+        first_yr = aeo_years[0]
+        elec_key = "Electric"
+
+        cands = [m for m in self.measures if (
+            m.fuel_switch_to == "electricity" and not getattr(m, "contributing_ECMs", None) and
+            "Data Centers" not in m.name and
+            any([x in self.handyvars.out_break_czones[reg] for x in m.climate_zone]) and
+            any([x in self.handyvars.out_break_bldgtypes[bldg] for x in m.bldg_type]) and
+            vint in m.structure_type)]
+
+        # Sum efficient-case electric capital cost and stock by group (technology class or
+        # pooled), end use, and benchmark tier
+        sums = {}
+        for m in cands:
+            brk_dat = m.markets[adopt_scheme]["uncompeted"]["mseg_out_break"]
+            try:
+                cap_eff = brk_dat["capital cost"]["efficient"][reg][bldg]
+                stk_eff = brk_dat["stock"]["efficient"][reg][bldg]
+            except KeyError:
+                continue
+            link = getattr(m, "htcl_tech_link", None) or None
+            tier = self._elec_benchmark_tier(m)
+            for eu in cap_eff.keys():
+                if eu not in stk_eff.keys() or first_yr in cap_eff[eu].keys():
+                    continue
+                cap_node, stk_node = [x[eu].get(elec_key) for x in (cap_eff, stk_eff)]
+                if not cap_node or not stk_node or first_yr not in cap_node.keys() or \
+                        first_yr not in stk_node.keys():
+                    continue
+                for grp in ([link, "pooled"] if link else ["pooled"]):
+                    tot = sums.setdefault((grp, eu), {}).setdefault(tier, {
+                        "cap": {yr: 0 for yr in aeo_years}, "stk": {yr: 0 for yr in aeo_years}})
+                    for yr in aeo_years:
+                        tot["cap"][yr] += cap_node.get(yr, 0)
+                        tot["stk"][yr] += stk_node.get(yr, 0)
+
+        # Finalize unit costs from the lowest tier with electric stock in the applicable years
+        out = {"by_link": {}, "pooled": {}}
+        for (grp, eu), tiers in sums.items():
+            for tier in sorted(tiers.keys()):
+                tot = tiers[tier]
+                if not any(tot["stk"][yr] > 0 for yr in apply_yrs):
+                    continue
+                valid = {yr: tot["cap"][yr] / tot["stk"][yr] for yr in aeo_years
+                         if tot["stk"][yr] > 0}
+                # Fill years without stock using the nearest year with valid data
+                unit_cost = {}
+                for yr in aeo_years:
+                    if yr in valid:
+                        unit_cost[yr] = valid[yr]
+                    else:
+                        near = sorted(valid.keys(), key=lambda v: abs(int(v) - int(yr)))[0]
+                        unit_cost[yr] = valid[near]
+                if grp == "pooled":
+                    out["pooled"][eu] = unit_cost
+                else:
+                    out["by_link"].setdefault(grp, {})[eu] = unit_cost
+                break
+        return out
+
+    @staticmethod
+    def _elec_benchmark_tier(m):
+        """Rank a fuel switching measure as an electric benchmark (lower is preferred).
+
+        Args:
+            m (object): Fuel switching measure.
+
+        Returns:
+            0 for minimum efficiency measures, 1 for ENERGY STAR measures, and 2 otherwise.
+        """
+        if m.min_eff_elec_flag is not None or any(
+                x in m.name for x in ["Min.", "min.", "Minimum", "minimum"]):
+            return 0
+        return 1 if "ESTAR" in m.name else 2
+
+    def sum_unit_elec_cooling(self, reg, bldg, vint, adopt_scheme, apply_yrs):
+        """Find cooling performance and cost of electric benchmarks that replace paired cooling.
+
+        Fossil heating equipment converted to electric by code/BPS is typically paired with cooling
+        equipment (e.g., a furnace and AC) that the electric benchmark (a heat pump) also replaces.
+        For each technology class (htcl_tech_link), this finds, from benchmark fuel switching
+        measures chosen as in sum_unit_elec_cost, (1) the efficient-case electric energy, carbon,
+        and energy cost of the cooling end use relative to the baseline-case values for the cooling
+        equipment replaced, and (2) the efficient-case capital cost of the cooling end use per
+        converted heating unit (zero when the cost of the heat pump is counted in heating). Only
+        benchmarks that report cooling energy for the replaced cooling equipment are used.
+
+        Args:
+            reg (str): Region name used in Scout input measure definitions for current mseg.
+            bldg (str): Building type name used in Scout input measure defs. for current mseg.
+            vint (str): Building vintage name used in Scout input measure defs. for current mseg.
+            adopt_scheme (string): Assumed consumer adoption scenario.
+            apply_yrs (list): Applicable years range for code/BPS policy.
+
+        Returns:
+            Dict with 'by_link' (technology class -> dict) and 'pooled' (dict), each with 'ratio'
+            (metric -> year -> relative cooling performance, no higher than 1) and 'capital cost'
+            (year -> cost per converted heating unit; absent when capital costs are not reported),
+            or None if no benchmark with cooling is available.
+        """
+        aeo_years = self.handyvars.aeo_years
+        first_yr = aeo_years[0]
+        elec_key, cool_eu, heat_eu = ["Electric", "Cooling (Equip.)", "Heating (Equip.)"]
+        ratio_vars = [v for v in ["energy", "carbon", "energy cost"] if
+                      v in self.handyvars.brk_vars]
+        cost_var = "capital cost" in self.handyvars.brk_vars
+
+        def _node(brk_dat, var, case):
+            try:
+                nd = brk_dat[var][case][reg][bldg][cool_eu][elec_key]
+            except KeyError:
+                return None
+            return nd if first_yr in nd.keys() else None
+
+        cands = [m for m in self.measures if (
+            m.fuel_switch_to == "electricity" and not getattr(m, "contributing_ECMs", None) and
+            "Data Centers" not in m.name and
+            any([x in self.handyvars.out_break_czones[reg] for x in m.climate_zone]) and
+            any([x in self.handyvars.out_break_bldgtypes[bldg] for x in m.bldg_type]) and
+            vint in m.structure_type)]
+        sums = {}
+        for m in cands:
+            brk_dat = m.markets[adopt_scheme]["uncompeted"]["mseg_out_break"]
+            # Benchmark must report the cooling equipment it replaces (baseline) and its own cooling
+            base_nds = {v: _node(brk_dat, v, "baseline") for v in ratio_vars}
+            eff_nds = {v: _node(brk_dat, v, "efficient") for v in ratio_vars}
+            if not ratio_vars or any(base_nds[v] is None or eff_nds[v] is None for v in ratio_vars):
+                continue
+            try:
+                stk_nd = brk_dat["stock"]["efficient"][reg][bldg][heat_eu][elec_key]
+            except KeyError:
+                continue
+            if first_yr not in stk_nd.keys():
+                continue
+            cap_nd = _node(brk_dat, "capital cost", "efficient") if cost_var else None
+            link = getattr(m, "htcl_tech_link", None) or None
+            tier = self._elec_benchmark_tier(m)
+            for grp in ([link, "pooled"] if link else ["pooled"]):
+                tot = sums.setdefault(grp, {}).setdefault(tier, {
+                    "base": {v: {yr: 0 for yr in aeo_years} for v in ratio_vars},
+                    "eff": {v: {yr: 0 for yr in aeo_years} for v in ratio_vars},
+                    "cap": {yr: 0 for yr in aeo_years}, "stk": {yr: 0 for yr in aeo_years}})
+                for yr in aeo_years:
+                    for v in ratio_vars:
+                        tot["base"][v][yr] += base_nds[v].get(yr, 0)
+                        tot["eff"][v][yr] += eff_nds[v].get(yr, 0)
+                    tot["stk"][yr] += stk_nd.get(yr, 0)
+                    if cap_nd is not None:
+                        tot["cap"][yr] += cap_nd.get(yr, 0)
+
+        def _fill(valid):
+            return {yr: (valid[yr] if yr in valid else valid[sorted(
+                valid.keys(), key=lambda v: abs(int(v) - int(yr)))[0]]) for yr in aeo_years}
+
+        out = {"by_link": {}, "pooled": None}
+        for grp, tiers in sums.items():
+            for tier in sorted(tiers.keys()):
+                tot = tiers[tier]
+                if not any(tot["stk"][yr] > 0 and all(
+                        tot["base"][v][yr] > 0 for v in ratio_vars) for yr in apply_yrs):
+                    continue
+                res = {"ratio": {v: _fill({
+                    yr: min(1.0, tot["eff"][v][yr] / tot["base"][v][yr]) for yr in aeo_years
+                    if tot["base"][v][yr] > 0}) for v in ratio_vars}}
+                if cost_var:
+                    res["capital cost"] = _fill({
+                        yr: tot["cap"][yr] / tot["stk"][yr] for yr in aeo_years
+                        if tot["stk"][yr] > 0})
+                if grp == "pooled":
+                    out["pooled"] = res
+                else:
+                    out["by_link"][grp] = res
+                break
+        return out if (out["by_link"] or out["pooled"]) else None
+
+    @staticmethod
+    def _cool_unit_for_measure(cool_unit, m):
+        """Select cooling benchmark data that match a measure's technology class.
+
+        Args:
+            cool_unit (dict or NoneType): Output of sum_unit_elec_cooling.
+            m (object): Existing measure whose fossil heating use is converted by code/BPS.
+
+        Returns:
+            Cooling benchmark data for the technology class of the measure where available and
+            pooled data otherwise; None if unavailable.
+        """
+        if not cool_unit:
+            return None
+        link = getattr(m, "htcl_tech_link", None)
+        if link and link in cool_unit.get("by_link", {}):
+            return cool_unit["by_link"][link]
+        return cool_unit.get("pooled")
+
+    @staticmethod
+    def _e_unit_for_measure(e_unit, m):
+        """Select electric unit capital costs by end use that match a measure's technology class.
+
+        Args:
+            e_unit (dict or NoneType): Output of sum_unit_elec_cost.
+            m (object): Existing measure whose fossil use is converted by code/BPS.
+
+        Returns:
+            Unit costs by end use and year, using benchmarks for the technology class of the
+            measure where available and pooled benchmarks otherwise; None if unavailable.
+        """
+        if not e_unit:
+            return None
+        out = dict(e_unit.get("pooled", {}))
+        link = getattr(m, "htcl_tech_link", None)
+        if link and link in e_unit.get("by_link", {}):
+            out.update(e_unit["by_link"][link])
+        return out if out else None
 
     def sum_energy_and_cost_data(
             self, reg, bldg, vint, adopt_scheme, prior_yr_rmv, code_bps_meas_to_sum):
