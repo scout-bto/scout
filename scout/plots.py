@@ -137,7 +137,7 @@ def run_plot(meas_summary, a_run, handyvars, measures_objlist, regions,
         else:
             phc_flag = 'high'
     else:
-        snap_yr = '2030'
+        snap_yr = '2050'
         snap_yr_set = ['2030', '2050']
         phc_flag = False
 
