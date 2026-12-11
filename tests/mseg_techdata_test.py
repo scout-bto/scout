@@ -1615,5 +1615,102 @@ def main():
     unittest.main()
 
 
+class DisabledEiaTiersTest(unittest.TestCase, CommonMethods):
+    """ Test the handling of EIA equipment rows that are disabled for some years, which EIA
+    flags by setting both consumer choice coefficients to -1 (e.g., options that do not meet a
+    new standard or that duplicate a lower tier). Such rows must not set the coefficients of the
+    'typical' or 'best' tier: they are replaced by the next lower available tier. Test tech. data
+    mimic the electric dryer rows of EIA's RSMEQP (ELEC_DRY1 is the lowest tier; ELEC_DRY3
+    duplicates ELEC_DRY1 from 2028, when it is disabled; ELEC_DRY4 is the best tier). """
+
+    # Row fields: tech. name, start year, end year, performance, installed cost, b1, b2
+    row_in = [("XX_DRY1", 2020, 2027, 3.73, 710, -0.0054, -0.0832),
+              ("XX_DRY1", 2028, 2050, 3.93, 748, -0.0054, -0.0832),
+              ("XX_DRY2", 2028, 2050, 3.93, 748, -0.0060, -0.0900),
+              ("XX_DRY3", 2020, 2027, 3.93, 748, -0.0074, -0.1137),
+              ("XX_DRY3", 2028, 2050, 3.93, 748, -1.0, -1.0),
+              ("XX_DRY4", 2020, 2050, 11, 1110, -0.0074, -0.1137)]
+    dtype = [(n, "U30") if n in ("TECH_MATURE", "NAME") else (
+        n, "i8") if n in ("ENDUSE", "EQUIP_CLASS", "EQUIP_TYP", "START_EQUIP_YR", "END_EQUIP_YR",
+                          "CDIV", "HVAC_POINT", "HP_POINT", "CST_TRND_INIT_YR") else (n, "f8")
+             for n in mseg_techdata.r_nlt_cp_names]
+
+    @classmethod
+    def make_array(cls, rows):
+        """Build an EIA equipment array from the simplified row definitions above."""
+        arr = numpy.zeros(len(rows), dtype=cls.dtype)
+        for ind, (nm, start, end, perf, cost, b1, b2) in enumerate(rows):
+            arr[ind]["ENDUSE"], arr[ind]["EQUIP_CLASS"], arr[ind]["CDIV"] = 7, 2, 11
+            arr[ind]["NAME"], arr[ind]["START_EQUIP_YR"], arr[ind]["END_EQUIP_YR"] = nm, start, end
+            arr[ind]["BASE_EFF"], arr[ind]["INST_COST"], arr[ind]["RETAIL_COST"] = perf, cost, cost
+            arr[ind]["EFF_CHOICE_P1"], arr[ind]["EFF_CHOICE_P2"] = b1, b2
+        return arr
+
+    @classmethod
+    def match(cls, arr, name):
+        """Find the rows for a technology name, as in the EIA technology search."""
+        return [r for r in arr if str(r["NAME"]) == name]
+
+    project_dict = dict.fromkeys(range(2020, 2031))
+
+    def test_is_disabled_eia_row(self):
+        """Rows are disabled only when both choice coefficients are at the EIA level of -1."""
+        arr = self.make_array(self.row_in + [("XX_ONE", 2020, 2050, 1, 1, -1.0, -0.5)])
+        flags = {(str(r["NAME"]), int(r["START_EQUIP_YR"])): mseg_techdata.is_disabled_eia_row(r)
+                 for r in arr}
+        self.assertTrue(flags[("XX_DRY3", 2028)])
+        self.assertEqual(sum(flags.values()), 1)
+
+    def test_replace_with_lower_tier_in_disabled_years(self):
+        """Disabled years take the highest lower available tier; other years are unchanged."""
+        # Highest lower available tier (XX_DRY2) is chosen over XX_DRY1
+        arr = self.make_array(self.row_in)
+        out = mseg_techdata.replace_disabled_eia_rows(self.match(arr, "XX_DRY3"), arr)
+        self.assertEqual([(str(r["NAME"]), int(r["START_EQUIP_YR"])) for r in out],
+                         [("XX_DRY3", 2020), ("XX_DRY2", 2028)])
+        # Without XX_DRY2, the next available lower tier (XX_DRY1) is used
+        arr = self.make_array([r for r in self.row_in if r[0] != "XX_DRY2"])
+        out = mseg_techdata.replace_disabled_eia_rows(self.match(arr, "XX_DRY3"), arr)
+        self.assertEqual([(str(r["NAME"]), int(r["START_EQUIP_YR"])) for r in out],
+                         [("XX_DRY3", 2020), ("XX_DRY1", 2028)])
+        # Tiers without disabled rows are returned as they are
+        best = self.match(arr, "XX_DRY4")
+        out = mseg_techdata.replace_disabled_eia_rows(best, arr)
+        self.assertEqual([tuple(r) for r in out], [tuple(r) for r in best])
+
+    def test_stitched_coefficients_exclude_disabled_values(self):
+        """Replaced rows stitch into continuous performance/cost and valid coefficient series."""
+        arr = self.make_array([r for r in self.row_in if r[0] != "XX_DRY2"])
+        typ = mseg_techdata.replace_disabled_eia_rows(self.match(arr, "XX_DRY3"), arr)
+        perf, cost, b1, b2 = mseg_techdata.fill_years_nlt_typ_best(
+            numpy.array(typ, dtype=arr.dtype), self.project_dict, "drying")
+        # Performance and cost are unchanged (the disabled row duplicated the lower tier); the
+        # coefficients switch to those of the lower tier in 2028, not to -1
+        yrs_pre, yrs_post = list(range(2020, 2028)), list(range(2028, 2031))
+        self.dict_check({yr: 3.93 for yr in yrs_pre + yrs_post}, perf)
+        self.dict_check({yr: 748 for yr in yrs_pre + yrs_post}, cost["existing"])
+        self.dict_check({**{yr: -0.0074 for yr in yrs_pre}, **{yr: -0.0054 for yr in yrs_post}}, b1)
+        self.dict_check({**{yr: -0.1137 for yr in yrs_pre}, **{yr: -0.0832 for yr in yrs_post}}, b2)
+        mseg_techdata.check_choice_coefs(b1, b2, "test")
+        # Without replacement, the stitched coefficients are at the disabled level
+        _, _, b1_dis, b2_dis = mseg_techdata.fill_years_nlt_typ_best(
+            numpy.array(self.match(arr, "XX_DRY3"), dtype=arr.dtype), self.project_dict, "drying")
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            mseg_techdata.check_choice_coefs(b1_dis, b2_dis, "test")
+
+    def test_replace_fails_without_available_tier(self):
+        """Error when a disabled tier has no available lower tier covering the same years."""
+        # No lower tier at all
+        arr = self.make_array([r for r in self.row_in if r[0] in ("XX_DRY3", "XX_DRY4")])
+        with self.assertRaisesRegex(ValueError, "no lower tier"):
+            mseg_techdata.replace_disabled_eia_rows(self.match(arr, "XX_DRY3"), arr)
+        # Lower tier exists, but for a different year range than the disabled row
+        rows = [r for r in self.row_in if r[0] in ("XX_DRY3", "XX_DRY4")] + [
+            ("XX_DRY1", 2030, 2050, 3.93, 748, -0.0054, -0.0832)]
+        arr = self.make_array(rows)
+        with self.assertRaisesRegex(ValueError, "no lower tier"):
+            mseg_techdata.replace_disabled_eia_rows(self.match(arr, "XX_DRY3"), arr)
+
+
 if __name__ == "__main__":
     main()

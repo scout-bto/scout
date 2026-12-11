@@ -1035,6 +1035,9 @@ class Engine(object):
         # out_fuel_gain) computed in compete_adj_dicts; the same key is parsed
         # once per microsegment but referenced for each competing measure.
         self._mseg_key_meta_cache = {}
+        # Names of measures already warned about for market share weights that were limited at the
+        # lower bound in residential competition (see warn_clamped_weight)
+        self._clamped_weight_warned = set()
         self.output_all["All ECMs"] = OrderedDict([
             ("Markets and Savings (Overall)", OrderedDict())])
         self.output_all["Energy Output Type"] = energy_out
@@ -2394,9 +2397,13 @@ class Engine(object):
                             # incremental capital and operating costs
                             if not isinstance(sum_wt, numpy.ndarray) and \
                                     sum_wt < -500:
+                                self.warn_clamped_weight(
+                                    m, mseg_key, yr, _choice_params, opts)
                                 sum_wt = -500
                             elif isinstance(sum_wt, numpy.ndarray) and any([
                                     x < -500 for x in sum_wt]):
+                                self.warn_clamped_weight(
+                                    m, mseg_key, yr, _choice_params, opts)
                                 sum_wt = [-500 if x < -500 else x for x in sum_wt]
 
                             # Calculate market fraction
@@ -3010,6 +3017,41 @@ class Engine(object):
                     adj_out_break, adj, mast_list_base, mast_list_eff,
                     adj_list_eff, adj_list_base, yr, mseg_key, m, adopt_scheme,
                     min_mkt_entry_yr, adj_stk_trk, weighting_yrs_map, vs_list_init)
+
+    def warn_clamped_weight(self, m, mseg_key, yr, choice_params, opts):
+        """Warn when a measure's market share weight is limited at the lower bound.
+
+        Notes:
+            Residential market shares are proportional to exp(b1 * capital cost + b2 * operating
+            cost), where the sum is limited to a lower bound of -500. All measures that reach the
+            bound in a competed set get the same weight, such that shares among them no longer
+            depend on cost, and they are effectively excluded when other measures in the set
+            have weights above the bound. This typically points to consumer choice coefficients
+            that are far more negative for some measures in a set than for others (e.g.,
+            coefficients of -1 where the typical range is -0.01 to -0.1).
+
+        Args:
+            m (object): Measure whose weighted cost sum reached the bound.
+            mseg_key (str): Competed microsegment key.
+            yr (str): Year in which the bound was reached.
+            choice_params (dict or NoneType): Consumer choice coefficients of the measure.
+            opts (object): Stores user-specified execution options.
+        """
+        if m.name in self._clamped_weight_warned:
+            return
+        self._clamped_weight_warned.add(m.name)
+        try:
+            coefs = ", b1 = " + str(choice_params["b1"][yr]) + ", b2 = " + str(
+                choice_params["b2"][yr])
+        except (TypeError, KeyError):
+            coefs = ""
+        fmt.verboseprint(
+            getattr(opts, "verbose", False),
+            f"Market share weight of measure '{m.name}' reached the lower bound (-500) in "
+            f"{yr} for microsegment {mseg_key}{coefs}; weights of such measures are the same "
+            "and independent of cost. Check the consumer choice coefficients of measures that "
+            "compete in this segment (further warnings for this measure are suppressed).",
+            "warning")
 
     def first_cost_mkt_fracs(self, first_costs, yrs_on_mkt, n_units=None, yrs=None):
         """Assign full market share to the lowest first cost measure(s) in a competed set.

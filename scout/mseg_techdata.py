@@ -639,6 +639,16 @@ def list_generator_techdata(eia_nlt_cp, eia_nlt_l, eia_lt,
             # After search through EIA non-lighting technology performance/cost
             # and consumer choice array is complete:
 
+            # Replace any matched typical/best rows that EIA has disabled (-1/-1 consumer choice
+            # coefficients) with the next lower available tier for the years in question. Note
+            # that the incentives list is left as is, such that EIA subsidy levels (all zero in
+            # disabled rows) continue to apply in those years.
+            if len(match_list_typ_perfcost) > 0 and len(match_list_best_perfcost) > 0:
+                match_list_typ_perfcost = replace_disabled_eia_rows(
+                    match_list_typ_perfcost, eia_nlt_cp)
+                match_list_best_perfcost = replace_disabled_eia_rows(
+                    match_list_best_perfcost, eia_nlt_cp)
+
             # If the matched typical, best, and incentives lists are all
             # populated, convert them back to numpy arrays for later
             # operations; otherwise, yield an error
@@ -665,6 +675,9 @@ def list_generator_techdata(eia_nlt_cp, eia_nlt_l, eia_lt,
                 match_list_typ_perfcost, project_dict, tech_dict_key)
             [perf_best, cost_best, b1_best, b2_best] = fill_years_nlt_typ_best(
                 match_list_best_perfcost, project_dict, tech_dict_key)
+            # Safeguard against disabled EIA tiers in the final coefficients
+            check_choice_coefs(b1, b2, "'" + str(tech_dict_key) + "' (typical)")
+            check_choice_coefs(b1_best, b2_best, "'" + str(tech_dict_key) + "' (best)")
             incentives = fill_years_nlt_incent(
                 match_list_incent_perfcost, project_dict, tech_dict_key)
 
@@ -1059,6 +1072,91 @@ def fill_years_lt_incent(match_list, project_dict):
 
     # Return updated EIA incentives information for lighting technologies
     return output
+
+
+# EIA flags equipment options that are not available in a given year by setting both consumer
+# choice coefficients in RSMEQP (see rsmess.xlsx) to -1. Examples are options that do not meet a new
+# federal standard ("Doesn't meet 2030 standard") or that duplicate the performance and cost of a
+# lower tier once a standard takes effect ("Same as 2028 ELEC_DRY1; avoiding duplicate choice").
+# Such rows are placeholders and must not be used as the "typical" or "best" tier of a technology:
+# with coefficients of -1, a measure's market share weight is vanishingly small relative to measures
+# in other tiers (which have coefficients of about -0.01 to -0.1), regardless of its cost.
+EIA_DISABLED_COEF = -0.99
+
+
+def is_disabled_eia_row(row):
+    """Flag EIA equipment rows that are disabled via -1/-1 consumer choice coefficients.
+
+    Args:
+        row (numpy.void): Row of the EIA non-lighting equipment cost/performance array.
+
+    Returns:
+        True when both consumer choice coefficients of the row are at the EIA 'disabled' level.
+    """
+    return bool(row["EFF_CHOICE_P1"] <= EIA_DISABLED_COEF and
+                row["EFF_CHOICE_P2"] <= EIA_DISABLED_COEF)
+
+
+def replace_disabled_eia_rows(match_list, eia_nlt_cp):
+    """Replace disabled EIA equipment rows with the next lower, available tier of the technology.
+
+    Args:
+        match_list (list): Matched rows ('typical' or 'best' tier) of the EIA equipment array.
+        eia_nlt_cp (numpy.ndarray): Full EIA non-lighting equipment cost/performance array.
+
+    Returns:
+        List of rows where each disabled row is replaced by the row for the highest lower-numbered
+        tier of the same technology (same name prefix, end use, census division, and year range)
+        that is not disabled. Rows that are not disabled are unchanged.
+
+    Raises:
+        ValueError: When a disabled row has no available lower tier to replace it.
+    """
+    name_pattern = re.compile(r"^(.*?)(\d+)$")
+    out = []
+    for row in match_list:
+        if not is_disabled_eia_row(row):
+            out.append(row)
+            continue
+        row_nm = name_pattern.match(str(row["NAME"]))
+        cands = []
+        if row_nm:
+            prefix, tier = row_nm.group(1), int(row_nm.group(2))
+            for cand in eia_nlt_cp:
+                cand_nm = name_pattern.match(str(cand["NAME"]))
+                if cand_nm and cand_nm.group(1) == prefix and int(cand_nm.group(2)) < tier and \
+                        cand["ENDUSE"] == row["ENDUSE"] and cand["CDIV"] == row["CDIV"] and \
+                        cand["START_EQUIP_YR"] == row["START_EQUIP_YR"] and \
+                        cand["END_EQUIP_YR"] == row["END_EQUIP_YR"] and \
+                        not is_disabled_eia_row(cand):
+                    cands.append((int(cand_nm.group(2)), cand))
+        if not cands:
+            raise ValueError(
+                "EIA technology '" + str(row["NAME"]) + "' is disabled (consumer choice "
+                "coefficients of -1) for " + str(row["START_EQUIP_YR"]) + "-" +
+                str(row["END_EQUIP_YR"]) + " and no lower tier is available to replace it")
+        out.append(max(cands, key=lambda x: x[0])[1])
+    return out
+
+
+def check_choice_coefs(b1, b2, label):
+    """Ensure stitched consumer choice coefficients do not include EIA 'disabled' values.
+
+    Args:
+        b1 (dict): Capital cost coefficient by year.
+        b2 (dict): Operating cost coefficient by year.
+        label (str): Description of the technology and tier, for use in the error message.
+
+    Raises:
+        ValueError: When the coefficients in any year are at the EIA 'disabled' level.
+    """
+    bad_yrs = [yr for yr in b1.keys() if
+               b1[yr] <= EIA_DISABLED_COEF and b2[yr] <= EIA_DISABLED_COEF]
+    if bad_yrs:
+        raise ValueError(
+            "Consumer choice coefficients for " + label + " are at the EIA 'disabled' level (-1) "
+            "in years " + str(bad_yrs[0]) + "-" + str(bad_yrs[-1]) + "; map the technology to an "
+            "available tier")
 
 
 def stitch(input_array, project_dict, col_name, incent_flag):

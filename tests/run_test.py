@@ -27878,6 +27878,26 @@ class FirstCostChoiceTest(unittest.TestCase, CommonMethods, Constants):
                     self.assertAlmostEqual(
                         stk_comp, stk_orig - (0 if ind == 0 else uc_stk[yr]))
 
+    def test_compete_res_warns_when_weight_reaches_lower_bound(self):
+        """Test a one-time warning when a residential market share weight is limited at -500.
+
+        A measure with a very high unit cost has a weighted sum of capital and operating costs
+        below the lower bound of -500, such that its weight is the same as that of any other
+        measure at the bound. The warning should name the measure once, despite the bound being
+        reached in both years.
+        """
+        measures = copy.deepcopy(self.res.measures_supply)
+        for yr in self.years:
+            measures[0].financial_metrics["unit cost"]["stock cost"]["residential"][yr] = 1e12
+        with mock.patch.object(run.fmt, "verboseprint") as verbose_print:
+            self.compete(
+                self.res, self.res.a_run, "compete_res_primary", measures,
+                self.res.adjust_key2, verbose=True)
+        warns = [c for c in verbose_print.call_args_list if "lower bound" in str(c.args[1])]
+        self.assertEqual(len(warns), 1)
+        self.assertIn(measures[0].name, warns[0].args[1])
+        self.assertEqual(warns[0].args[2], "warning")
+
     def test_compete_res_first_cost_tie(self):
         """Test that tied lowest first cost residential measures split the market evenly."""
         measures = copy.deepcopy(self.res.measures_supply)
