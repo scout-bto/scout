@@ -2826,8 +2826,9 @@ class Engine(object):
             # to a new fuel while retaining existing fuel as backup (assume restrictions do not
             # preclude such cases)
             meas_switch_avoids_reg = [
-                (m.fuel_switch_to is not None and m.backup_fuel_fraction is None) or
-                (m.fuel_switch_to is not None and "existing" in
+                (m.fuel_switch_to not in [None, mseg_separate[3]] and
+                 m.backup_fuel_fraction is None) or
+                (m.fuel_switch_to not in [None, mseg_separate[3]] and "existing" in
                  mseg_separate) for m in measures_adj]
             # When there is a restriction, keep measure on market only in years where: a) measure
             # fuel switches away from restricted segment, b) the restriction is not active, or c)
@@ -4220,7 +4221,7 @@ class Engine(object):
                         # Special handling for other fuel tech.,
                         # under detailed fuel type breakouts; this
                         # tech. may fit into multiple fuel cats.
-                        if self.fuel_switch_to in f[1] and \
+                        if m.fuel_switch_to in f[1] and \
                                 key_list[3] == "other fuel":
                             # Assign coal/kerosene tech.
                             if f[0] == "Distillate/Other" and (
@@ -4241,7 +4242,7 @@ class Engine(object):
                             # All other tech. goes to propane
                             elif f[0] == "Propane":
                                 out_fuel_gain = f[0]
-                        elif self.fuel_switch_to in f[1]:
+                        elif m.fuel_switch_to in f[1]:
                             out_fuel_gain = f[0]
                 else:
                     out_fuel_gain = "Non-Electric"
@@ -5212,7 +5213,7 @@ class Engine(object):
             # Determine whether current measure converts baseline equipment fuel to electricity
             # and/or otherwise changes tech type (e.g., electric resistance to HPs)
             conversion = (measure.fuel_switch_to == "electricity" or (
-                measure.tech_switch_to not in [None, "NA", "same"]))
+                measure.tech_switch_to not in [None, "NA", "same", "NGHP"]))
             # Find and set region, fuel, end use, and vintage for current mseg
             key_list = list(_literal_eval_cached(mseg_key))
             reg, base_fuel, eu, vint = [key_list[1], key_list[3], key_list[4], key_list[-1]]
