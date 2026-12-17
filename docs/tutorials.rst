@@ -1303,11 +1303,11 @@ The first row of |html-filepath| meas_in.csv\ |html-fp-end| gives the column nam
      - :ref:`json-market_entry_year`, :ref:`json-market_exit_year`
      - Whole number (e.g., ``2026``), or empty.
    * - Ref. Case Flag
-     - ``ref_case_flag``
-     - ``yes`` if the ECM represents the reference case technology, otherwise ``no`` or empty.
+     - :ref:`json-ref_case_flag`
+     - ``yes`` if the ECM represents the reference case technology, otherwise empty (not ``no``).
    * - Minimum Efficiency Electric Flag
-     - ``min_eff_elec_flag``
-     - ``yes`` if the ECM represents a minimum efficiency electric technology, otherwise ``no`` or empty.
+     - :ref:`json-min_eff_elec_flag`
+     - ``yes`` if the ECM represents a minimum efficiency electric technology, otherwise empty (not ``no``).
    * - Region
      - :ref:`json-climate_zone`
      - One or more regions, e.g., ``all``.
@@ -1327,13 +1327,13 @@ The first row of |html-filepath| meas_in.csv\ |html-fp-end| gives the column nam
      - :ref:`json-fuel_switch_to`
      - Fuel switched to, or empty if the ECM does not switch fuels.
    * - Backup Fuel Fraction
-     - ``backup_fuel_fraction``
+     - :ref:`json-backup_fuel_fraction`
      - For dual-fuel heat pumps, the name of the backup fuel data file (e.g., ``furnace_gas.csv``); otherwise empty.
    * - Baseline Technology
      - :ref:`json-technology`
      - One or more technologies.
    * - Baseline Heating and Cooling Technology Pair
-     - ``htcl_tech_link``
+     - :ref:`json-htcl_tech_link`
      - For HVAC ECMs, the baseline heating and cooling pair in the form ``heating+cooling``, e.g., ``ng furnace+cac&rac``; otherwise empty.
    * - Switched to Technology
      - :ref:`json-tech_switch_to`
@@ -1345,7 +1345,7 @@ The first row of |html-filepath| meas_in.csv\ |html-fp-end| gives the column nam
      - :ref:`json-installed_cost`, :ref:`json-cost_units`
      - As above, e.g., ``new: 14055; existing: 14247`` and ``2023$/unit``.
    * - Electrical Upgrade Costs
-     - ``add_elec_infr_cost``
+     - :ref:`json-add_elec_infr_cost`
      - For electric ECMs, whether a panel upgrade and a 240V circuit are needed, e.g., ``panel: true; 240V circuit: false``; otherwise empty.
    * - Lifetime, Lifetime Units
      - :ref:`json-product_lifetime`, :ref:`json-product_lifetime_units`
@@ -1354,7 +1354,7 @@ The first row of |html-filepath| meas_in.csv\ |html-fp-end| gives the column nam
      - :ref:`json-market_scaling_fractions`
      - Fractions broken out by region and end use, or empty.
    * - Performance / Cost / Lifetime / Market Scaling Source Notes
-     - ``notes`` under each ``..._source`` field
+     - :ref:`json-notes` under each ``..._source`` field
      - Free text describing how the values were derived.
    * - Performance / Cost / Lifetime / Market Scaling Source Details
      - :ref:`json-source_data` under each ``..._source`` field
