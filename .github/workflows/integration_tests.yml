@@ -300,20 +300,24 @@ jobs:
               # Stage plot updates, including deletions of removed placeholder files.
               git add ./tests/integration_testing/results/plots/
             fi
+            # PNGs are only regenerated for changed plots, so stage new and
+            # updated PNGs but keep the committed PNGs of unchanged plots
+            # (--ignore-removal) rather than recording them as deleted.
             if [[ -d ./tests/integration_testing/results/plot_images ]]; then
-              git add ./tests/integration_testing/results/plot_images/
+              git add --ignore-removal ./tests/integration_testing/results/plot_images/
             fi
             if [[ -d ./tests/integration_testing/results/base_plot_images ]]; then
-              git add ./tests/integration_testing/results/base_plot_images/
+              git add --ignore-removal ./tests/integration_testing/results/base_plot_images/
             fi
             commit_msg="Update integration test baselines from CI"
           else
-            # Only commit PNG images for plot diff visualization.
+            # Only commit PNG images for plot diff visualization; as above,
+            # keep the committed PNGs of unchanged plots.
             if [[ -d ./tests/integration_testing/results/plot_images ]]; then
-              git add ./tests/integration_testing/results/plot_images/
+              git add --ignore-removal ./tests/integration_testing/results/plot_images/
             fi
             if [[ -d ./tests/integration_testing/results/base_plot_images ]]; then
-              git add ./tests/integration_testing/results/base_plot_images/
+              git add --ignore-removal ./tests/integration_testing/results/base_plot_images/
             fi
             commit_msg="Upload plot comparison images from CI build"
           fi
