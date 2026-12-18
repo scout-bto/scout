@@ -1747,7 +1747,7 @@ Results directory
 
 Stock/stock cost totals
 ***********************
-``--report_stk`` reports annual totals for the baseline stock that each ECM could possibly replace, as well as the annual number of those baseline stock units that the ECM has captured after accounting for competition with other ECMs in the analysis. This run option also reports the total and incremental capital cost of all stock units captured by the ECM. Applicable baseline and ECM stock totals are reported by year in in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Baseline Stock ([units])`` and ``Measure Stock ([units])`` keys, respectively, where ``units`` differ by technology type. Total and incremental ECM stock costs are reported by year in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Total Measure Stock Cost ($)`` and ``Incremental Measure Stock Cost ($)`` keys, respectively.
+``--report_stk`` reports annual totals for the baseline stock that each ECM could possibly replace, as well as the annual number of those baseline stock units that the ECM has captured after accounting for competition with other ECMs in the analysis. This run option also reports the total capital cost of the stock units captured by the ECM, and of the baseline technology for those same units. Applicable baseline and ECM stock totals are reported by year in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Baseline Stock ([units])`` and ``Measure Stock ([units])`` keys, respectively, where ``units`` differ by technology type. The baseline and ECM capital costs are reported by year in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Capital Investment, Baseline Unit Cost (USD)`` and ``Capital Investment, Measure Unit Cost (USD)`` keys, respectively; despite their names, these are totals across all of the captured units, not per-unit costs.
 
 
 Market penetration fractions
@@ -1814,7 +1814,7 @@ ECM-specific figures
 .. _max-adopt-potential-energy-plot-example:
 .. figure:: images/Total_Energy-MAP-byECM.*
 
-   An example of the ECM-specific figures for the maximum adoption potential scenario, in which ECMs capture their applicable markets gradually as the baseline stock turns over.
+   An example of the ECM-specific figures for the maximum adoption potential scenario, in which ECMs capture their applicable markets gradually as the baseline stock turns over. The figures in this section were generated with the integration test ECM set for all states, using site energy.
 
 The ECM-specific figures show the results for the metric of interest for each ECM included in the analysis. Each PDF file contains a grid of plots, four plots per row. The first plot, "All ECMs," shows the combined effect of all of the ECMs included in the analysis; it is followed by one plot for each ECM, titled with the ECM name and ordered alphabetically by name, so that commercial ECMs ("(C)") precede residential ECMs ("(R)"). Codes and standards measures, if any, are plotted after the other ECMs.
 
@@ -1851,7 +1851,7 @@ Baseline market-aggregated figures
 .. _aggregate-by-end-use-plot-example:
 .. figure:: images/Total_Energy_Savings-MAP-Aggregate.*
 
-   An example baseline market-aggregated figure, in which primary energy use reductions are summarized by region, building class, and :ref:`end use <json-end_use>` for the maximum adoption potential scenario, including ECM competition. Data are presented for each year in the modeling time horizon.
+   An example baseline market-aggregated figure, in which site energy use reductions are summarized by region, building class, and :ref:`end use <json-end_use>` for the maximum adoption potential scenario, including ECM competition. Data are presented for each year in the modeling time horizon. This example was generated for all states with ``alt_regions: State``, so the regional plot shows individual states; with the default EMM regions, it shows groups of EMM regions.
 
 The baseline market-aggregated figures summarize the reductions in the metric of interest across all of the ECMs in the analysis, grouped by the baseline market parameters :ref:`region <json-climate_zone>`, building class [#bldg-class]_, and :ref:`end use <json-end_use>`.
 
@@ -1859,7 +1859,7 @@ Each PDF contains three plots stacked vertically, titled by the metric and the p
 
 Each plot includes one line for each category with non-zero savings, as well as two lines that show results for all of the ECMs in the analysis: the total annual savings (solid dark gray line, on the left y-axis) and the cumulative savings since the first modeled year (dotted gray line, on the right y-axis). The total lines are the same for all three plots within a single PDF. The legend in the upper left corner of each plot lists the two total lines followed by the categories, ranked by their savings in the final modeled year. A plot is left blank if there are no savings. For these figures, while the data are shown as lines instead of points, the data exist as point values for each year in the modeling time horizon and line segments between each year are interpolated and do not represent actual model data.
 
-The categories in each plot depend on the run settings. By default, regions are 11 groups of EMM regions (e.g., "Northwest," "Texas," "Lakes/Mid-Atl."), building classes are residential and commercial buildings, each split into new and existing buildings, and end uses include, for example, "Heating (Equip.)," "Cooling (Env.)," "Lighting," and "Water Heating." Additional breakouts are available with the ``detail_brkout`` option.
+The categories in each plot depend on the run settings. With the default ``alt_regions: EMM`` setting, regions are 11 groups of EMM regions (e.g., "Northwest," "Texas," "Lakes/Mid-Atl."); with ``alt_regions: AIA``, regions are the AIA climate zones, and with ``alt_regions: State``, regions are individual states. By default, building classes are residential and commercial buildings, each split into new and existing buildings, and end uses include, for example, "Heating (Equip.)," "Cooling (Env.)," "Lighting," and "Water Heating." Additional breakouts are available with the ``detail_brkout`` option.
 
 In general, figures like :numref:`aggregate-by-end-use-plot-example` can be used to see at a glance the contributions from various end uses to overall results, as well as the distribution of results among building types and regions. While some end uses might appear to contribute more to the total annual or cumulative energy savings (or avoided |CO2| emissions or cost savings), the baseline energy use is different for each end use, and some end uses might appear to contribute more to the savings in part because their baseline energy use is greater. Similarly, while some building types or regions might show greater energy savings (or improvement in other metrics) than others, they may also have significantly different baseline energy use.
 
@@ -1884,9 +1884,9 @@ Cost-effectiveness figures
 
 Each cost-effectiveness PDF file contains four plots in a two-by-two grid, one for each of the four financial metrics used to assess ECM cost-effectiveness: internal rate of return (IRR), simple payback, cost of conserved energy (CCE), and cost of conserved |CO2| (CCC). For each plot, the applicable financial metric is on the y-axis, and the reductions in the metric of interest -- energy savings, avoided |CO2| emissions, or energy cost savings -- are plotted on the x-axis. Each point corresponds to a single ECM.
 
-All of the data shown are drawn from a single "snapshot" year, which is indicated in the x-axis label (e.g., "2050 Primary Energy Savings (Competed, TWh, FF S-S)"). The snapshot year is 2050 by default, or 2020 when the ``health_costs`` option is used, since the public health cost adders reflect current or near-term utility conditions. To use a different snapshot year, such as 2030, change the value of ``snap_yr`` in the ``run_plot`` function of |html-filepath| ./scout/plots.py |html-fp-end|. The snapshot year applies to both axes:
+All of the data shown are drawn from a single "snapshot" year, which is indicated in the x-axis label (e.g., "2050 Site Energy Savings (Competed, TBtu)" in the example figure). The snapshot year is 2050 by default, or 2020 when the ``health_costs`` option is used, since the public health cost adders reflect current or near-term utility conditions. To use a different snapshot year, such as 2030, change the value of ``snap_yr`` in the ``run_plot`` function of |html-filepath| ./scout/plots.py |html-fp-end|. The snapshot year applies to both axes:
 
-* The x-axis shows each ECM's total savings in the snapshot year alone; these savings are not cumulative. They include the effects of :ref:`ECM competition <ECM-competition>` and of the figure's adoption scenario, and can be negative, for example when competition from other ECMs reduces the ECM's market.
+* The x-axis shows each ECM's total savings in the snapshot year alone; these savings are not cumulative. They include the effects of :ref:`ECM competition <ECM-competition>` and of the figure's adoption scenario, which scale the size of an ECM's savings but do not change their sign. Savings are negative when the ECM performs worse than the baseline technology it replaces for the metric shown, for example when a fuel-switching ECM increases site electricity use or energy costs.
 * The y-axis shows the financial metric for one unit of the ECM installed in the snapshot year, using that year's capital costs. Unlike the x-axis, the financial metrics are calculated from the ECM's per-unit savings without ECM competition, so they do not depend on competition or on the adoption scenario. The metric is calculated over the ECM's lifetime, assuming that the unit achieves the snapshot year's energy cost savings in every year of its life. IRR and simple payback are based on the ECM's incremental capital cost and its energy cost savings; CCE and CCC divide the incremental capital cost by the discounted lifetime energy savings and avoided |CO2| emissions, respectively.
 
 .. note::
@@ -1899,7 +1899,7 @@ The four financial metrics are calculated as follows for one unit of the ECM ins
 * **Cost of conserved energy (CCE)** -- the incremental capital cost divided by the discounted lifetime energy savings, in $/MMBtu saved: :math:`\Delta C \big/ \sum_{t=1}^{L} \frac{E}{(1+d)^t}`. A lower CCE is more favorable.
 * **Cost of conserved** |CO2| **(CCC)** -- the incremental capital cost divided by the discounted lifetime avoided |CO2| emissions, in $/metric ton |CO2| avoided: :math:`\Delta C \big/ \sum_{t=1}^{L} \frac{G}{(1+d)^t}`. A lower CCC is more favorable.
 
-For lighting ECMs that outlast the baseline technology, the avoided baseline replacements are counted as savings in the years they would have occurred. When a metric cannot be calculated -- an IRR that cannot be solved, a payback longer than 100 years, or a CCE or CCC for an ECM whose per-unit energy savings or avoided |CO2| emissions are zero or negative -- it is reported as 999. Because these per-unit savings do not include ECM competition, an ECM can have a valid CCE or CCC even when its competed savings on the x-axis are zero or negative.
+For full-service lighting equipment ECMs (not, for example, lighting controls) whose lifetime is longer than that of the baseline lighting technology, the baseline's capital cost is counted as a saving in each year the baseline would have been replaced. For example, an LED with a 30-year lifetime that replaces a baseline bulb with a 10-year lifetime is credited with two avoided baseline purchases, in years 10 and 20. When a metric cannot be calculated -- an IRR that cannot be solved, a payback longer than 100 years, or a CCE or CCC for an ECM whose per-unit energy savings or avoided |CO2| emissions are zero or negative -- it is reported as 999. Because these per-unit savings do not include ECM competition, an ECM can have a valid CCE or CCC even when competition leaves it with zero savings on the x-axis.
 
 ECMs are omitted from a plot when their competed savings in the snapshot year are exactly zero, or when the financial metric is at or beyond ±500 on the y-axis. This includes metrics that cannot be calculated, which are reported as 999 (e.g., simple payback for an ECM that never pays back its incremental capital cost), and ECMs with zero or near-zero incremental cost, whose internal rate of return either cannot be calculated or falls far above the plot region. Similarly, an ECM can appear in the IRR and simple payback plots but be missing from the CCE and CCC plots, because the denominators of the latter two metrics -- the ECM's per-unit energy savings and avoided |CO2| emissions -- are zero or negative. Codes and standards measures are not shown, as no financial metrics are calculated for them. The various financial metrics can be used to evaluate the potential cost-effectiveness of the ECMs included in an analysis; the relevance of each metric will depend on the various economic and non-economic (e.g., policy) factors that might impact the particular individual or organization using these results.
 
@@ -1936,7 +1936,36 @@ The plot generation script |html-filepath| plots.py |html-fp-end| also produces 
 .. tip::
    If you are experienced with matplotlib, you can also modify |html-filepath| plots.py |html-fp-end| to tailor the figures to your preferences.
 
-On each tab, the first five columns provide information about the ECM and the type of data reported in each row. The first column ("ECM Name") contains the name of the ECM for the data in each row, and the third through fifth columns ("Climate Zones," "Building Classes," and "End Uses") list the regions, building classes, and end uses that apply to each ECM. The second column ("Results Scenario") indicates the type of data in each row: "Baseline uncompeted," "Efficient uncompeted," "Baseline competed," "Efficient competed," or "Baseline competed - efficient competed" for savings. The sixth through ninth columns contain the financial metrics in the snapshot year (e.g., "IRR (%),2050"): internal rate of return (IRR), simple payback, cost of conserved energy (CCE), and cost of conserved |CO2| (CCC). When any of the financial metrics cannot be calculated (e.g., simple payback for an ECM that does not pay back its incremental capital cost, or cost of conserved energy for an ECM with no energy savings) the metric will be reported as the value 999. The columns beyond the ninth column contain the results for the metric of interest (energy use, |CO2| emissions, or energy cost) indicated by the worksheet tab name. Each of those columns corresponds to a year in the simulation, with the year and units indicated in the first row (e.g., "2030 (TWh)").
+Each tab has the same columns, listed in order in the table below. The financial metric columns are labeled with the snapshot year (2050 in the examples below), and the units in the yearly result columns depend on the tab and the run settings.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Variable
+     - Definition
+   * - ECM Name
+     - The name of the ECM for the data in the row, or "All ECMs" for results summed across the entire ECM portfolio.
+   * - Results Scenario
+     - The type of data in the row: "Baseline uncompeted," "Efficient uncompeted," "Baseline competed," "Efficient competed," or "Baseline competed - efficient competed" (savings).
+   * - Climate Zones
+     - The regions that apply to the ECM.
+   * - Building Classes
+     - The building classes that apply to the ECM.
+   * - End Uses
+     - The end uses that apply to the ECM.
+   * - IRR (%),2050
+     - Internal rate of return in the snapshot year.
+   * - Payback (years),2050
+     - Simple payback in the snapshot year.
+   * - CCE ($/MMBtu saved),2050
+     - Cost of conserved energy in the snapshot year.
+   * - CCC ($/tCO2 avoided),2050
+     - Cost of conserved |CO2| in the snapshot year.
+   * - (year) (units), e.g., 2030 (TBtu)
+     - The result for the metric of interest indicated by the tab name -- energy use, |CO2| emissions, or energy cost -- in that year. There is one column for each year in the modeling time horizon.
+
+When any of the financial metrics cannot be calculated (e.g., simple payback for an ECM that does not pay back its incremental capital cost, or cost of conserved energy for an ECM with no energy savings), the metric is reported as the value 999.
 
 The first rows of each tab include results summed across the entire ECM portfolio (rows with "All ECMs" listed under the "ECM Name" column), and do not include financial metrics. Rows 2-3 show the competed baseline and efficient results summed across the entire ECM portfolio; these rows correspond to the two competed lines in the "All ECMs" plot in the ECM-specific results figures. Row 4 shows the difference between the competed baseline and efficient results ("Baseline competed - efficient competed"), with "All" in the filter columns. The rows that follow break down the result in row 4 by region, then by building class, then by end use, corresponding to the lines in the :ref:`baseline market-aggregated figures <results-aggregated>`; the number of these rows depends on the region and breakout settings of the run.
 
