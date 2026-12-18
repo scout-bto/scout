@@ -27,19 +27,19 @@ The first step is to clone Scout from GitHub. Choose the appropriate command bas
 
 On Mac/Linux::
 
-   git clone --branch $(git ls-remote --tags --sort=v:refname https://github.com/trynthink/scout.git | tail -n1 | sed 's/.*\///;s/\^{}//') https://github.com/trynthink/scout.git
+   git clone --branch $(git ls-remote --tags --sort=v:refname https://github.com/scout-bto/scout.git | tail -n1 | sed 's/.*\///;s/\^{}//') https://github.com/scout-bto/scout.git
 
 On Windows (PowerShell)::
 
-   $tag = ((git ls-remote --tags --sort=v:refname https://github.com/trynthink/scout.git)[-1] -split '/')[-1] -replace '\^\{\}$', ''; git clone --branch $tag https://github.com/trynthink/scout.git
+   $tag = ((git ls-remote --tags --sort=v:refname https://github.com/scout-bto/scout.git)[-1] -split '/')[-1] -replace '\^\{\}$', ''; git clone --branch $tag https://github.com/scout-bto/scout.git
 
-Or simply clone with the current latest tag (v1.2)::
+Or simply clone with the current latest tag (v1.2.3)::
 
-   git clone --branch v1.2 https://github.com/trynthink/scout.git
+   git clone --branch v1.2.3 https://github.com/scout-bto/scout.git
 
 **For development**, clone the master branch::
 
-   git clone https://github.com/trynthink/scout.git
+   git clone https://github.com/scout-bto/scout.git
 
 After cloning, navigate to the Scout directory::
 
@@ -51,7 +51,7 @@ If you're comfortable at the command line, install or set up everything in this 
 
 **Prerequisites**
 
-* Python 3
+* Python 3 (version 3.10 or higher)
 * Scout Python package: ``pip install .`` from your Scout install directory
 * A text editor of your choice
 
@@ -93,7 +93,7 @@ In a Terminal window, at the command prompt (a line terminated with a $ characte
 A virtual environment should be used to ensure that package dependencies are isolated for Scout. Common tools for managing virtual environments include `venv`_, `virtualenv`_, and `conda`_. To create and activate a virtual environment named ``.scout_env`` using the standard Python module, ``venv``, navigate to the Scout installation directory and run the following commands::
 
    python3 -m venv .scout_env
-   source .scout_env/Scripts/activate
+   source .scout_env/bin/activate
 
 This will activate the new Python environment where the Scout package will be installed. To check that the environment was set up correctly, run ``which python``, and ensure that the path points to the new environment directory.
 
@@ -111,7 +111,7 @@ Once Python 3 is fully installed and a virtual environment is activated, pip3 [#
    pip3 install .
 
 .. note::
-   For developers: if you intend on editing files within the Scout package directory, such as ``scout/supporting_data`` or ``.py`` files, run ``pip3 install -e ".[dev]"`` to install in editable mode with developer depedendencies.
+   For developers: if you intend on editing files within the Scout package directory, such as ``scout/supporting_data`` or ``.py`` files, run ``pip3 install -e ".[dev]"`` to install in editable mode with developer dependencies.
 
 The Python packages Scout needs are listed under "dependencies" in the |html-filepath| pyproject.toml |html-fp-end| file. If you'd like to confirm that the dependencies were installed successfully, you can run the command below to review the dependencies installed to your environment.
 
@@ -237,7 +237,7 @@ Once Python 3 is installed and a virtual environment is activated, the Scout pac
    python -m pip install .
 
 .. note::
-   For developers: if you intend on editing files within the Scout package directory, such as ``scout/supporting_data`` or ``.py`` files, run ``python -m pip install -e ".[dev]"`` to install in editable mode with developer depedendencies.
+   For developers: if you intend on editing files within the Scout package directory, such as ``scout/supporting_data`` or ``.py`` files, run ``python -m pip install -e ".[dev]"`` to install in editable mode with developer dependencies.
 
 The Python packages Scout needs are listed under "dependencies" in the |html-filepath| pyproject.toml |html-fp-end| file. If you'd like to confirm that the dependencies were installed successfully, you can run the command below to review the dependencies installed to your environment.
 
@@ -279,8 +279,6 @@ Before proceeding further, `open a command prompt`_ window and type the followin
 
    python -m pip install pycodestyle
    python -m pip install pyflakes
-
-Once you have 
 
 4. Install SublimeLinter
 ------------------------
