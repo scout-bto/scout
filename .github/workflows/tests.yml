@@ -43,6 +43,10 @@ jobs:
     steps:
       - name: Get contents from tip of branch on push
         uses: actions/checkout@v4
+        with:
+          # Fetch the Git LFS integration test results (ecm_results.json),
+          # which tests/raw_results_schema_test.py validates
+          lfs: true
       - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v5
         with:

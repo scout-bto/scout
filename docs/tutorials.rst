@@ -1974,6 +1974,25 @@ The remaining rows contain the results for each ECM included in the simulation, 
 .. note::
    For each ECM in the results, in addition to the total energy use, |CO2| emissions, and energy cost results contained in the Excel files, the |html-filepath| ecm_results.json |html-fp-end| file includes those results broken out by each of the applicable baseline market parameters -- |baseline-market| -- that apply to each ECM. These results breakdowns are provided for both the baseline and efficient cases (without and with the ECM applied, respectively). The |html-filepath| ecm_results.json |html-fp-end| file also includes the financial metrics for every modeled year, rather than only the snapshot year.
 
+.. _results-raw:
+
+Viewing raw results files
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The figures and Excel files are generated from two JSON files that |html-filepath| run.py |html-fp-end| writes to the |html-filepath| ./results |html-fp-end| folder, which contain the complete results of the analysis:
+
+* |html-filepath| ecm_results.json |html-fp-end| -- results for each ECM, keyed by ECM name: the regions, building classes, and end uses that apply to the ECM (``Filter Variables``); annual baseline and efficient energy use, |CO2| emissions, energy cost, and |CO2| cost, and the savings, for each adoption scenario, both in total (``Markets and Savings (Overall)``) and broken out by region, building class, end use, and fuel type (``Markets and Savings (by Category)``); and annual financial metrics (``Financial Metrics``). The file also includes baseline on-site electricity generation (``On-site Generation``).
+* |html-filepath| agg_results.json |html-fp-end| -- the same annual markets and savings summed across all of the ECMs (``All ECMs``), and the run settings that determine how to read both files: the energy basis and time-sensitive valuation settings (``Energy Output Type``) and the breakout used for the results by category (``Output Resolution``).
+
+The meaning, units, and possible values of every variable in these files, and the run options that add or remove variables, are described in the JSON schemas :repo_file:`docs/ecm_results_schema.json <docs/ecm_results_schema.json>` and :repo_file:`docs/agg_results_schema.json <docs/agg_results_schema.json>`. These schemas can also be used to check the structure of results files with a JSON schema validator.
+
+A few aspects of these files differ from the figures and Excel files:
+
+* Energy keys are always labeled "(MMBtu)", whether the values are site or source energy; the first element of ``Energy Output Type`` gives the energy basis (``site``, ``fossil_equivalent``, or ``captured``).
+* Markets and savings include the effects of ECM competition, and cover each ECM's full applicable market, including the remaining baseline stock that the ECM has not captured.
+* ``IRR (%)`` is stored as a fraction (e.g., 0.12 for 12%), and financial metrics that cannot be calculated are reported as 999.
+* The ``Capital Investment`` values reported with the ``report_stk`` option are totals across all of the stock units captured by the ECM, not per-unit costs.
+
 .. _associative arrays: https://en.wikipedia.org/wiki/Associative_array
 .. _Python dictionaries: https://docs.python.org/3/tutorial/datastructures.html#dictionaries
 .. __: https://www.eia.gov/forecasts/aeo/data/browser/#/?id=4-AEO2016&cases=ref2016~ref_no_cpp&sourcekey=0
