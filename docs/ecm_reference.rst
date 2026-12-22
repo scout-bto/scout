@@ -1039,6 +1039,40 @@ This field is used to specify whether a reference case analogue copy of the ECM 
     "ref_analogue": true,
     ...}
 
+.. _json-ref_case_flag:
+
+ref_case_flag
+~~~~~~~~~~~~~
+
+* **Parents:** root
+* **Children:** none
+* **Type:** boolean, none
+
+This field flags an ECM that represents the reference case (i.e., typical) technology. It currently affects only :ref:`add-on <json-measure_type>` ECMs: incentives are not normally applied to add-on ECMs, but are applied to those with this flag, using the performance of the baseline technology. ::
+
+   {...
+    "ref_case_flag": true,
+    ...}
+
+For ECMs that do not represent the reference case, exclude this field or set it to ``null``. Do not use ``false``, because any value other than ``null`` sets the flag.
+
+.. _json-min_eff_elec_flag:
+
+min_eff_elec_flag
+~~~~~~~~~~~~~~~~~
+
+* **Parents:** root
+* **Children:** none
+* **Type:** boolean, none
+
+This field flags an ECM that represents an electric technology at the minimum efficiency level. Flagged ECMs are removed from the market once an elevated performance floor takes effect (see the ``--floor_start`` option in :ref:`tuts-3-cmd-opts`). Flagged ECMs that switch from fossil fuel to electricity are also used as the benchmark for the electrification impacts of building codes and performance standards. ::
+
+   {...
+    "min_eff_elec_flag": true,
+    ...}
+
+For all other ECMs, exclude this field or set it to ``null``. Do not use ``false``, because any value other than ``null`` sets the flag.
+
 .. _json-fuel_switch_to:
 
 fuel_switch_to
@@ -1068,6 +1102,55 @@ If the ECM technology differs from that of the comparable baseline technology it
    {...
     "tech_switch_to": "ASHP",
     ...}
+
+.. _json-backup_fuel_fraction:
+
+backup_fuel_fraction
+~~~~~~~~~~~~~~~~~~~~
+
+* **Parents:** root
+* **Children:** none
+* **Type:** string, none
+
+For an ECM that switches heating to a different fuel but keeps the existing heating equipment as backup, such as a dual fuel heat pump, this field gives the name of a CSV file with the fraction of heating that continues to be served by the existing fuel. The file must be in the |html-filepath| ./ecm_definitions/energyplus_data/dual_fuel_ratios |html-fp-end| folder and have the columns ``state`` (two-letter abbreviation) and ``remain_frac`` (a fraction between 0 and 1). Because the fractions are given by state, ECMs that use this field must be prepared with state regions (``--alt_regions State``). If the ECM has no backup fuel, this field can be excluded or given as ``null``. ::
+
+   {...
+    "backup_fuel_fraction": "furnace_gas.csv",
+    ...}
+
+.. _json-htcl_tech_link:
+
+htcl_tech_link
+~~~~~~~~~~~~~~
+
+* **Parents:** root
+* **Children:** none
+* **Type:** string, none
+
+For HVAC equipment ECMs, this field identifies the pairing of baseline heating and cooling equipment that the ECM applies to, in the form ``"<heating>+<cooling>"``. An ECM with this field competes for heating and cooling markets only with other ECMs that have exactly the same value, so the pairing must be written identically across all of the ECMs that should compete with each other. Examples of pairings in the existing ECM definitions are ``"ng furnace+cac&rac"``, ``"resistance heat+no cool"``, and ``"ng boiler+rtac or chiller"``. If the ECM does not apply to a specific pairing, this field can be excluded or given as ``null``. ::
+
+   {...
+    "htcl_tech_link": "ng furnace+cac&rac",
+    ...}
+
+.. _json-add_elec_infr_cost:
+
+add_elec_infr_cost
+~~~~~~~~~~~~~~~~~~
+
+* **Parents:** root
+* **Children:** ``panel``, ``240V circuit``
+* **Type:** dict, none
+
+This field specifies whether installing the ECM requires an electrical panel upgrade (``panel``) and/or a new 240V circuit (``240V circuit``), each given as ``true`` or ``false``. Scout adds the cost of the required upgrades to the ECM's installed cost. The field applies only to residential ECMs in existing homes that switch to electricity or to a different technology, and has no effect when the ``elec_upgrade_costs`` option is set to ``ignore``. ::
+
+   {...
+    "add_elec_infr_cost": {
+      "panel": false,
+      "240V circuit": true},
+    ...}
+
+If this field is excluded or given as ``null``, Scout assumes that replacing fossil-fired equipment requires a 240V circuit and, for heating equipment, may also require a panel upgrade.
 
 .. _json-market_scaling_fractions:
 
@@ -1100,7 +1183,7 @@ market_scaling_fractions_source
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * **Parents:** root
-* **Children:** :ref:`json-title`, :ref:`json-author`, :ref:`json-organization`, :ref:`json-year`, :ref:`json-pages`, :ref:`json-URL`, :ref:`json-fraction_derivation`; none
+* **Children:** :ref:`json-title`, :ref:`json-author`, :ref:`json-organization`, :ref:`json-year`, :ref:`json-pages`, :ref:`json-URL`, :ref:`json-fraction_derivation`; :ref:`json-notes`, :ref:`json-source_data`; none
 * **Type:** dict, string, none
 
 The market scaling fractions source identifies the sources that were used to determine the market scaling fraction, including the exact method for deriving the fraction. If the :ref:`json-market_scaling_fractions` field is ``null``, the source should also be specified as ``null``. ::
@@ -1432,7 +1515,7 @@ This field points to a CSV file containing measure savings fractions for all 876
 notes
 ~~~~~
 
-* **Parents:** :ref:`json-market_entry_year_source`, :ref:`json-market_exit_year_source`, :ref:`json-energy_efficiency_source`, :ref:`json-installed_cost_source`, :ref:`json-product_lifetime_source`, :ref:`json-tsv_source`, :ref:`json-retro_rate_source`
+* **Parents:** :ref:`json-market_entry_year_source`, :ref:`json-market_exit_year_source`, :ref:`json-energy_efficiency_source`, :ref:`json-installed_cost_source`, :ref:`json-product_lifetime_source`, :ref:`json-market_scaling_fractions_source`, :ref:`json-tsv_source`, :ref:`json-retro_rate_source`
 * **Children:** none
 * **Type:** string
 
@@ -1462,7 +1545,7 @@ For the market scaling fractions, this field should provide a description of how
 source_data
 ~~~~~~~~~~~
 
-* **Parents:** :ref:`json-market_entry_year_source`, :ref:`json-market_exit_year_source`, :ref:`json-energy_efficiency_source`, :ref:`json-installed_cost_source`, :ref:`json-product_lifetime_source`, :ref:`json-tsv_source`, :ref:`json-retro_rate_source`
+* **Parents:** :ref:`json-market_entry_year_source`, :ref:`json-market_exit_year_source`, :ref:`json-energy_efficiency_source`, :ref:`json-installed_cost_source`, :ref:`json-product_lifetime_source`, :ref:`json-market_scaling_fractions_source`, :ref:`json-tsv_source`, :ref:`json-retro_rate_source`
 * **Children:** :ref:`json-title`, :ref:`json-author`, :ref:`json-organization`, :ref:`json-year`, :ref:`json-pages`, :ref:`json-URL`
 * **Type:** list
 
