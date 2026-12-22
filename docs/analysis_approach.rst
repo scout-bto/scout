@@ -328,7 +328,7 @@ Calculating total baseline energy, |CO2|, and cost (uncompeted)
 
    * Once baseline energy use numbers are established for each technology, these energy use numbers are by default translated from site to source (or "primary") energy using the fossil fuel equivalence method, with site-source conversion factors calculated from the electricity and electricity related losses data in the `AEO energy consumption by sector and source table`_. Users may instead select the `captured energy method`_ for site-source conversion or report results in site energy terms (see the ``--captured_energy`` and ``--site_energy`` :ref:`ecm_prep.py options <tuts-3-cmd-opts>`).
    * `Fuel-specific energy costs`_ and |CO2| emission intensities, calculated by dividing fuel-specific |CO2| emissions_ by fuel-specific `energy use`_, are also derived from AEO data. When the default EMM regions or states are used, electricity prices and |CO2| emission intensities are resolved by region (e.g., by EMM region from AEO Table 54); otherwise, national values are used. Users may also substitute alternative grid scenarios for the AEO electricity emissions intensities (see the ``--alt_ref_carb`` and ``--grid_decarb`` :ref:`ecm_prep.py options <tuts-3-cmd-opts>`). |CO2| emissions costs are drawn from the U.S. Environmental Protection Agency `social cost of greenhouse gases`_ estimates [#]_.
-   * See :ref:`analysis-efficient-equations` for these calculations in equation form.
+   * See :ref:`analysis-baseline-equations` for these calculations in equation form.
 
 .. _energy use: 
 .. _AEO energy consumption by sector and source table: https://www.eia.gov/outlooks/aeo/data/browser/#/?id=2-AEO2026&cases=cb2026&sourcekey=0
@@ -339,6 +339,22 @@ Calculating total baseline energy, |CO2|, and cost (uncompeted)
 .. _social cost of greenhouse gases: https://www.epa.gov/system/files/documents/2023-12/epa_scghg_2023_report_final.pdf
 
 .. ADD LINK TO FIRST BULLET IN THIS SECTION WITH FURTHER DETAILS REGARDING THE DEVELOPMENT OF ORIGINAL DATASETS TO AUGMENT THE AEO DATA
+
+.. _analysis-baseline-equations:
+
+Baseline equations
+^^^^^^^^^^^^^^^^^^
+
+The baseline calculations above are applied separately to each baseline segment :math:`X` in an ECM's applicable baseline market (a unique combination of region, building type and vintage, fuel type, end use, and technology) in each year :math:`y` of the modeling time horizon. :math:`S_{X,y}`, :math:`E_{X,y}`, and :math:`C_{X,y}` denote the segment's baseline stock (number of units, or floor area where units are not applicable), energy use, and |CO2| emissions.
+
+**Baseline energy, CO**\ :sub:`2`\ **, and cost.** The segment's baseline energy use, |CO2| emissions, and energy cost are
+
+.. math::
+   :label: eq-baseline
+
+   E_{X,y} = E^{site}_{X,y}\, F_{X,y}, \qquad C_{X,y} = E_{X,y}\, I_{X,y}, \qquad P_{X,y} = E_{X,y}\, p_{X,y}
+
+where :math:`E^{site}_{X,y}` is the segment's site energy use from the AEO (split between new and existing buildings by the share of buildings or floor area constructed during the modeling time horizon), :math:`F_{X,y}` is the site-source conversion factor for the segment's fuel (1 if results are reported in site energy), and :math:`I_{X,y}` and :math:`p_{X,y}` are the |CO2| intensity and price of that fuel per unit of energy in the segment's region. |CO2| costs multiply :math:`C_{X,y}` by the `social cost of greenhouse gases`_. An ECM's total baseline in year :math:`y` sums these quantities over all segments in its applicable baseline market (e.g., :math:`E_y = \sum_{X} E_{X,y}`).
 
 Calculating total efficient energy, |CO2|, and cost (uncompeted)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -371,34 +387,25 @@ Calculating total efficient energy, |CO2|, and cost (uncompeted)
       * in the maximum adoption potential scenario, an ECM competes for all new stock and existing stock that is up for retrofit or replacement in its market entry year.   
 
    * Under these two scenarios, the portions of a baseline market that are captured by an ECM never return to a "business-as-usual" technology option. In a technical potential case, this means the complete market saturation an ECM secures upon market entry is sustained across the entire projection period.
-   * Because baseline markets are comprised mostly of existing stock (typically 97% or more in each year) and existing stock retrofit rates are zero by default and low when enabled (generally less than 2% in each year), the market diffusion of an ECM in a maximum adoption potential scenario is mostly driven by existing stock replacement rates. As shown in the maximum adoption scenario results of :numref:`ecm-diffusion-example`, replacement of technologies with short lifetimes yields immediate market saturation for an ECM (:numref:`ecm-diffusion-example`\ a) and no difference between the technical potential and maximum adoption potential scenario results, while replacement of technologies with moderate to long lifetimes yields more gradual diffusion of an ECM into its baseline market (:numref:`ecm-diffusion-example`\ b and :numref:`ecm-diffusion-example`\ c).
+   * Because existing stock retrofit rates are zero by default and low when enabled (generally less than 2% in each year), the market diffusion of an ECM in a maximum adoption potential scenario is mostly driven by the replacement of stock at the end of its lifetime and by the addition of new stock. As shown in the maximum adoption scenario results of :numref:`ecm-diffusion-example`, replacement of technologies with short lifetimes yields rapid market saturation for an ECM, with maximum adoption potential results reaching technical potential results within several years (:numref:`ecm-diffusion-example`\ a), while replacement of technologies with moderate to long lifetimes yields more gradual diffusion of an ECM into its baseline market (:numref:`ecm-diffusion-example`\ b and :numref:`ecm-diffusion-example`\ c).
 
 .. _ecm-diffusion-example:
-.. figure:: images/Scout_Diffusion_Example.jpg
+.. figure:: images/Scout_Diffusion_Example.png
 
-   Scout ECMs are applied to a baseline energy market under two technology diffusion scenarios: maximum adoption and technical potential. In a maximum adoption case, diffusion rates depend on realistic rates of new construction and retrofits in a given year, as well as the rate of turnover in the existing baseline equipment that an ECM could replace. The three ECMs shown represent (from left to right) fast, moderate, and slow diffusion rates under a maximum adoption scenario.
+   Scout ECMs are applied to a baseline energy market under two technology diffusion scenarios: maximum adoption and technical potential. In a maximum adoption case, diffusion rates depend on realistic rates of new construction and retrofits in a given year, as well as the rate of turnover in the existing baseline equipment that an ECM could replace. The three residential ECMs shown, (R) Best Electronics, (R) Best HPWH TS, and (R) ENERGY STAR Windows, represent (from left to right) fast, moderate, and slow diffusion rates under a maximum adoption scenario. Results show national primary energy use for each ECM with no competing ECMs, prepared with the default EMM regions and the ``--rp_persist`` :ref:`option <tuts-3-cmd-opts>`, which holds each ECM's performance relative to the baseline constant.
 
    * While the total baseline and efficient ECM energy, |CO2|, and operating costs calculated in this step account for stocks-and-flows, they do not account for competition across multiple ECMs for the same baseline market. ECM competition is handled in :ref:`step 3 <analysis-step-3>`.
+   * See :ref:`analysis-efficient-equations` for these calculations in equation form.
 
 .. _analysis-efficient-equations:
 
-Baseline, stock turnover, and efficient-case equations
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Efficient-case equations
+^^^^^^^^^^^^^^^^^^^^^^^^
 
-The baseline and efficient-case calculations above are applied separately to each baseline segment :math:`X` in an ECM's applicable baseline market (a unique combination of region, building type and vintage, fuel type, end use, and technology) in each year :math:`y` of the modeling time horizon, using the following terms:
+The efficient-case calculations above are applied to the same baseline segments :math:`X` and years :math:`y` as the :ref:`baseline equations <analysis-baseline-equations>`, using the following additional terms:
 
-* :math:`S_{X,y}`, :math:`E_{X,y}`, and :math:`C_{X,y}` are the segment's baseline stock (number of units, or floor area where units are not applicable), energy use, and |CO2| emissions (see :eq:`eq-baseline`);
 * :math:`L_{X,y}` is the lifetime of the baseline technology, and :math:`r_{X,y}` is the early retrofit rate (zero by default);
 * :math:`RP_{X,y}` is the ECM's relative performance: its per-unit energy use as a fraction of the comparable baseline technology's for units installed in year :math:`y`. It is calculated from the ECM's energy efficiency input as one minus the relative savings, or from absolute efficiency values as the ratio of baseline to ECM efficiency (the inverse for metrics where lower values are better, such as U-value).
-
-**Baseline energy, CO**\ :sub:`2`\ **, and cost.** The segment's baseline energy use, |CO2| emissions, and energy cost are
-
-.. math::
-   :label: eq-baseline
-
-   E_{X,y} = E^{site}_{X,y}\, F_{X,y}, \qquad C_{X,y} = E_{X,y}\, I_{X,y}, \qquad P_{X,y} = E_{X,y}\, p_{X,y}
-
-where :math:`E^{site}_{X,y}` is the segment's site energy use from the AEO (split between new and existing buildings by the share of buildings or floor area constructed during the modeling time horizon), :math:`F_{X,y}` is the site-source conversion factor for the segment's fuel (1 if results are reported in site energy), and :math:`I_{X,y}` and :math:`p_{X,y}` are the |CO2| intensity and price of that fuel per unit of energy in the segment's region. |CO2| costs multiply :math:`C_{X,y}` by the `social cost of greenhouse gases`_. An ECM's total baseline in year :math:`y` sums these quantities over all segments in its applicable baseline market (e.g., :math:`E_y = \sum_{X} E_{X,y}`), where each segment is a unique combination of region, building type and vintage, fuel type, end use, and technology.
 
 **Competed stock.** The fraction of the segment's stock that is new or up for replacement or retrofit in year :math:`y` is
 
@@ -413,7 +420,7 @@ where :math:`E^{site}_{X,y}` is the segment's site energy use from the AEO (spli
 
 For new buildings, the first term is the stock added in year :math:`y` and the second term is the replacement of stock added :math:`L` years earlier, once it reaches the end of its lifetime. For existing buildings, early retrofits stop once all of the existing stock has been competed, while replacements continue as units installed during the modeling time horizon reach the end of their lifetimes. The competed fraction is limited to 1, and in the technical potential scenario it is set to 1 in every year.
 
-**Captured stock.** All competed stock is captured by the ECM once it is on the market, so the stock that the ECM has captured through year :math:`y` and its share of the segment are
+**Captured stock.** In the ECM preparation phase, all competed stock is captured by the ECM once it is on the market [#]_, so the stock that the ECM has captured through year :math:`y` and its share of the segment are
 
 .. math::
    :label: eq-captured-stock
@@ -567,7 +574,6 @@ Competing ECMs and updating savings
 * In general, ECM competition calculations in Scout weigh an ECM's annualized capital and operating costs against the capital and operating costs for competing ECMs to determine each ECM's competed market share. However, the specific calculation steps differ somewhat between the residential and commercial building sectors (see :ref:`analysis-competition-equations`).
 * :ref:`Package ECMs <analysis-packages>` compete in the same way as individual ECMs. The individual ECMs that contribute to a package do not compete separately, with the exception of equipment-only ECMs retained using the "include HVAC" setting of the ``--pkg_env_costs`` option.
 * Once ECM market shares are determined, uncompeted ECM savings impact estimates are multiplied by these market shares to arrive at competed ECM energy savings, avoided |CO2| emissions, and operating cost savings impacts. 
-* For heating and cooling ECMs, a post-competition calculation is needed to ensure that total supply-side heating/cooling energy use (e.g., as consumed by a heat pump, or furnace) equals total demand-side heating/cooling energy use (e.g., that attributable to heat transfer through the envelope and other thermal load components) (see :eq:`eq-htcl-base`). 
 
 .. _analysis-competition-equations:
 
@@ -585,7 +591,9 @@ Competition is carried out separately for each baseline segment :math:`X` that t
 
 where :math:`\beta_{1,X,y}` and :math:`\beta_{2,X,y}` are the AEO residential choice coefficients that weight the influence of capital and operating costs for the segment's technology, building type, and year (both are negative, so lower costs yield higher market shares).
 
-For example, consider two heat pump ECMs competing for a residential heating segment: ECM A costs $6,000 to install and $700 per year to operate, and ECM B costs $4,500 and $1,000 per year. With the 2030 coefficients for residential air-source heat pumps, :math:`\beta_1 = -0.000169` and :math:`\beta_2 = -0.00260`, the exponents are :math:`-0.000169 \times 6000 - 0.00260 \times 700 = -2.83` for A and :math:`-0.000169 \times 4500 - 0.00260 \times 1000 = -3.36` for B, so :math:`\exp(-2.83) = 0.059` and :math:`\exp(-3.36) = 0.035`. The market shares are :math:`\theta_A = 0.059 / (0.059 + 0.035) = 0.63` and :math:`\theta_B = 0.37`. Because :math:`\beta_2` is about 15 times :math:`\beta_1`, ECM A's lower operating cost outweighs its higher installed cost, but ECM B still receives a share of the market.
+For equipment segments, the coefficients follow the tiered structure introduced in AEO 2025, in which coefficient estimates depend on the equipment's energy performance level. The AEO provides one set of coefficients for "typical" equipment and another for high-efficiency ("best") equipment. For heating equipment, EIA defined high efficiency as meeting the ENERGY STAR performance requirements (ca. 2024) and estimated the coefficients to reproduce historical shares of high-efficiency equipment derived from ENERGY STAR and Air-Conditioning, Heating, and Refrigeration Institute (AHRI) shipment data. In each year, an ECM uses the "best" coefficients if its performance meets or exceeds the high-efficiency performance level for its baseline technology, or, for ECMs whose performance is specified as relative savings, if it saves more than 10% relative to the baseline; otherwise it uses the "typical" coefficients. Envelope segments use a single set of coefficients.
+
+For example, consider two heat pump ECMs competing for a residential heating segment: ECM A costs $6,000 to install and $700 per year to operate, and ECM B costs $4,500 and $1,000 per year. Assuming neither ECM meets the high-efficiency performance level, both use the 2030 "typical" coefficients for residential air-source heat pumps, :math:`\beta_1 = -0.000169` and :math:`\beta_2 = -0.00260`, the exponents are :math:`-0.000169 \times 6000 - 0.00260 \times 700 = -2.83` for A and :math:`-0.000169 \times 4500 - 0.00260 \times 1000 = -3.36` for B, so :math:`\exp(-2.83) = 0.059` and :math:`\exp(-3.36) = 0.035`. The market shares are :math:`\theta_A = 0.059 / (0.059 + 0.035) = 0.63` and :math:`\theta_B = 0.37`. Because :math:`\beta_2` is about 15 times :math:`\beta_1`, ECM A's lower operating cost outweighs its higher installed cost, but ECM B still receives a share of the market.
 
 **Commercial market shares** are assigned to the ECM with the lowest life cycle (capital plus operating) cost, separately for each of the AEO commercial time preference (discount rate) categories :math:`d`:
 
@@ -614,7 +622,7 @@ The shares of adopters in each category are fixed for each end use and do not va
 
 ECM B has the lowest cost for the five highest discount rates, so :math:`\theta_B = 0.263 + 0.236 + 0.198 + 0.187 + 0.097 = 0.981` and :math:`\theta_A = 0.017 + 0.002 = 0.019`. Most commercial adopters discount future savings heavily, so the same ECM A that captures 63% of the residential market captures only 2% of the commercial market.
 
-In both sectors, an ECM that is not on the market in year :math:`y` has a market share of zero. Where some competing ECMs apply to only part of the segment (because of market scaling fractions or state appliance regulations), the remaining part is divided among the other competing ECMs in proportion to their market shares.
+In both sectors, an ECM that is not on the market in year :math:`y` has a market share of zero. Where some competing ECMs apply to only part of the segment (because of market scaling fractions or regulatory inputs that restrict the technology choice set), the remaining part is divided among the other competing ECMs in proportion to their market shares.
 
 **Market share of captured stock.** The market share :math:`\theta_{X,y,m}` applies to the stock competed in year :math:`y`. The ECM's share of all stock captured through year :math:`y` is the stock-weighted average of its market shares across the years:
 
@@ -628,22 +636,6 @@ In both sectors, an ECM that is not on the market in year :math:`y` has a market
    \end{cases}
 
 where :math:`y_0` is the earliest market entry year across the competing ECMs and :math:`c_{X,y}` is the competed fraction of the segment's stock (:eq:`eq-competed-fraction`). The ECM's uncompeted baseline and efficient stock, energy use, |CO2| emissions, and costs in the segment (:eq:`eq-baseline` to :eq:`eq-efficient-carbon`) are then multiplied by :math:`a_{X,y,m}`, and its competed portion by :math:`\theta_{X,y,m}`. For an ECM that enters the market after :math:`y_0`, its captured stock and relative performance are further adjusted to exclude the stock competed before its market entry.
-
-**Heating and cooling equipment and envelope overlaps.** After competition, ECMs that affect heating and cooling energy from the supply side (equipment) and the demand side (envelope) are adjusted to remove their overlap. For each heating or cooling segment of ECM :math:`m`, with region, building type and vintage, fuel type, and end use :math:`G`:
-
-.. math::
-   :label: eq-htcl-base
-
-   E'_{X,y,m} = E_{X,y,m} \left[(1 - f_{G,y}) + f_{G,y}\, \rho_{G,y}\right]
-
-.. math::
-   :label: eq-htcl-eff
-
-   E'^{\,eff}_{X,y,m} = E^{eff}_{X,y,m} \left[(1 - f_{G,y}) + f_{G,y}\, \rho_{G,y}\left(1 - \Delta^{oth}_{G,y}\right)\right], \qquad \rho_{G,y} = \frac{\Delta^{own}_{G,y}}{\Delta^{own}_{G,y} + \Delta^{oth}_{G,y}}
-
-where :math:`f_{G,y}` is the fraction of the total heating or cooling energy use in :math:`G` that is affected by ECMs on the other side (demand side for an equipment ECM, and vice versa), :math:`\Delta^{own}_{G,y}` and :math:`\Delta^{oth}_{G,y}` are the total savings of the ECMs on the ECM's own side and on the other side as fractions of the energy use they affect in :math:`G`, and :math:`\rho_{G,y}` (0.5 if both are zero) assigns the overlapping energy use in proportion to those savings. |CO2| emissions and costs are adjusted by the same factors. This adjustment applies to individual ECMs in the analysis; HVAC equipment and envelope ECMs combined in a package are instead handled as in :eq:`eq-pkg-htcl`.
-
-For example, if an HVAC equipment ECM saves 40% and an envelope ECM saves 20% of the same 100 units of heating energy use (:math:`f_{G,y} = 1`), the equipment ECM is assigned :math:`\rho = 0.4/(0.4 + 0.2) = 2/3` of the overlapping energy use and the envelope ECM :math:`1/3`. The equipment ECM's baseline is :math:`100 \times 2/3 = 66.7` units and its efficient energy use is :math:`60 \times 2/3 \times (1 - 0.2) = 32` units, saving 34.7 units; the envelope ECM's baseline is 33.3 units and its efficient energy use is :math:`80 \times 1/3 \times (1 - 0.4) = 16` units, saving 17.3 units. Together they save 52 units, the same as the package in :eq:`eq-pkg-htcl`, but the savings are reported separately for each ECM. If the envelope ECM affected only half of the heating energy use (:math:`f_{G,y} = 0.5`), only that half would be split, and the rest of the equipment ECM's results would be unchanged.
 
 .. __: https://www.eia.gov/analysis/pdfpages/m067index.php
 .. __: https://www.eia.gov/analysis/pdfpages/m066index.php
@@ -671,6 +663,7 @@ ECM-specific results from the analysis of the portfolio of ECMs
 .. [#] EIA provides detailed documentation on the assumptions of the National Energy Modeling System (NEMS) it uses to project residential__ and commercial__ sector energy use out to 2050 for the AEO.
 .. [#] Data derived from Table A.5 (annual, unrounded social cost of |CO2|) of the EPA 2023 report, assuming a 2% near-term discount rate.
 .. [#] This is the default behavior. Users may optionally retain some of the available market portion with "business-as-usual" technology by automatically adding ECMs with typical efficiency to compete with user-defined ECMs (``--add_typ_eff``) or by applying exogenous rates of conversion to heat pumps and other electric equipment (``--exog_hp_rate_scenario``); see the :ref:`ecm_prep.py options <tuts-3-cmd-opts>`.
+.. [#] These uncompeted results assume the ECM is the only option for its applicable baseline market. When other ECMs apply to the same market, some of this stock may later be lost to those ECMs in the competition step (see :ref:`analysis-competition-equations`).
 .. [#] We use a default `real discount rate`_ of 7%, based on the Office of Management and Budget's `Guidelines and Discount Rates for Benefit-Cost Analysis of Federal Programs`_, p. 9 ("Base-Case Analysis"). 
 .. [#] End use categories for the markets and savings are not the same as the AEO end uses. The reported categories are: Heating (Equip.), Cooling (Equip.), Heating (Env.), Cooling (Env.), Ventilation, Lighting, Water Heating, Refrigeration, Cooking, Computers and Electronics, and Other. Heating and cooling are split between equipment (e.g., heat pumps, furnaces) and envelope (e.g., windows, insulation) impacts; "Other" includes drying, fans and pumps, ceiling fans, and miscellaneous electric loads.
 .. .. [#] The vintages are: pre-1980, 1980-2004, `ASHRAE 90.1-2004`_, `ASHRAE 90.1-2010`_, and `ASHRAE 90.1-2013`_.
