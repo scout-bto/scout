@@ -115,7 +115,8 @@ ecm_prep:
       no additional restrictions. Allowed values are {all, no
       electric, no federal, no federal electric, no federal fossil,
       no fossil, no ira, no sub-fed fossil, no sub-federal, no
-      sub-federal electric, null}. Default null
+      sub-federal electric, no sub-federal fossil, null}. Default
+      null
   no_eff_capt: (boolean) If true, suppress reporting of ECM-captured
     efficient energy use. Default False
   no_lnkd_costs:
@@ -233,6 +234,14 @@ ecm_prep:
       are {energy, power, null}. Default null
   verbose: (boolean) If true, enable verbose mode. Default False
 run:
+  first_cost_choice: (boolean) If true, consumers always pick
+    the technology with the lowest first cost from among competing
+    options. First cost is the unit upfront cost in residential
+    cases and commercial cases when high_res_comp is true; for
+    commercial cases when high_res_comp is not true it is approximated
+    by the stock cost under the highest hurdle rate (rate 1),
+    which effectively resolves to the unit upfront cost but may
+    differ somewhat from that cost. Default False
   high_res_comp: (boolean) If true, resolve competition cost data
     to each market microsegment (rather than averaging across
     all applicable markets). Default False
