@@ -43,6 +43,10 @@ jobs:
     steps:
       - name: Get contents from tip of branch on push
         uses: actions/checkout@v4
+        with:
+          # Fetch the Git LFS integration test results (ecm_results.json),
+          # which tests/raw_results_schema_test.py validates
+          lfs: true
       - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v5
         with:
@@ -66,6 +70,8 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
+          # Pin to a version supported by numpy < 2.0 (see pyproject.toml);
+          # '3.x' resolves to the newest Python, which may lack numpy 1.x wheels
           python-version: '3.12'
       - name: Install scout package
         run: |
