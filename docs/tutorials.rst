@@ -707,7 +707,7 @@ In this example, the first feature will represent baseline load shedding between
 A commercial load shedding and shifting ECM is :ref:`available for download <ecm-download-com-multiple>`.
 
 .. _2019 EIA Electricity Market Module (EMM) regions: https://www.eia.gov/outlooks/aeo/pdf/f2.pdf
-.. _Standard Scenarios Mid Case: https://www.nrel.gov/docs/fy24osti/87724.pdf
+.. _Standard Scenarios Mid Case: https://www.osti.gov/biblio/2222382
 .. _reference year: https://asd.gsfc.nasa.gov/Craig.Markwardt/doy2006.html
 .. _ASHRAE 90.1-2016 climate zone: https://www.ashrae.org/File%20Library/Conferences/Specialty%20Conferences/2018%20Building%20Performance%20Analysis%20Conference%20and%20SimBuild/Papers/C008.pdf
 .. _EIA Electricity Market Module (EMM): https://www.eia.gov/outlooks/aeo/nems/documentation/archive/pdf/m068(2018).pdf
@@ -1111,7 +1111,7 @@ Probability distributions can be added to the installed cost, energy efficiency,
 
 Where permitted, probability distributions are specified using a list. The first entry in the list identifies the desired distribution. Subsequent entries in the list correspond to the required and optional parameters that define that distribution type, according to the `numpy.random module documentation`_, excluding the optional "size" parameter. [#]_ The |supported-distributions| distributions are currently supported. (Note that the normal and log-normal distributions' scale parameter is standard deviation, not variance.)
 
-.. _numpy.random module documentation: https://docs.scipy.org/doc/numpy/reference/routines.random.html
+.. _numpy.random module documentation: https://numpy.org/doc/stable/reference/random/index.html
 
 For a given ECM, if the installed cost is known to vary uniformly between 1585 and 2230 $/unit, that range can be specified with a probability distribution. ::
 
@@ -1563,7 +1563,7 @@ High electric grid decarbonization
 ``--grid_assessment_timing`` selects whether avoided emissions and costs from non-fuel switching measures should be assessed *before* or *after* accounting for additional grid decarbonization beyond the Reference Case, by specifying either "before" or "after" with this argument. Avoided emissions and costs for fuel switching measures will always be assessed *after* accounting for additional grid decarbonization beyond the Reference Case. This argument is only applicable if ``--grid_decarb_level`` is also provided.
 
 .. note::
-   Annual emissions intensities for the more aggressive grid decarbonization scenarios are drawn from the `NREL Cambium scenarios`_ and the `Scout DECARB scenarios`_ and are found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| . Annual electricity price data (also found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| ) and hourly electricity emissions and price data for the more aggressive grid decarbonization scenarios (found in |html-filepath| ./scout/supporting_data/tsv_data |html-fp-end| ) are drawn from different sources --- the `EIA Annual Energy Outlook Low Zero-carbon Technology Cost`_ for the annual electricity price data, and the `NREL Cambium Low Renewable Energy Cost Scenario`_ for the hourly data.
+   Annual emissions intensities for the more aggressive grid decarbonization scenarios are drawn from the `NLR Cambium scenarios`_ and the `Scout DECARB scenarios`_ and are found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| . Annual electricity price data (also found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| ) and hourly electricity emissions and price data for the more aggressive grid decarbonization scenarios (found in |html-filepath| ./scout/supporting_data/tsv_data |html-fp-end| ) are drawn from different sources --- the `EIA Annual Energy Outlook Low Zero-carbon Technology Cost`_ for the annual electricity price data, and the `NLR Cambium Low Renewable Energy Cost Scenario`_ for the hourly data.
 
 .. note::
    Currently the ``--grid_decarb_level`` option is not supported for AIA climate regions; if AIA regions are selected alongside ``--grid_decarb_level``, the code will automatically switch the run to EMM regions while warning the user.
@@ -1575,7 +1575,7 @@ Fuel price sensitivity
 
 Exogenous heat pump switching rates
 ***********************************
-``--exog_hp_rate_scenario`` imposes externally determined rates of technology and/or fuel switching from fossil- or resistance-based equipment to heat pump/electric technologies, with the default rates available in |html-filepath| ./scout/supporting_data/convert_data/hp_convert_rates.json\ |html-fp-end|. Valid options include legacy Guidehouse scenarios developed as benchmarks for the U.S. Department of Energy's `E3HP Initiative`_ ("gh-conservative", "gh-optimistic", "gh-aggressive", "gh-most aggressive") or scenarios produced by endogenously running measure competition and extracting conversion rates from results, such as the "Breakthrough" scenario from the `Buildings Sector Scenarios`_ paper ("bss-brk").
+``--exog_hp_rate_scenario`` imposes externally determined rates of technology and/or fuel switching from fossil- or resistance-based equipment to heat pump/electric technologies, with the default rates available in |html-filepath| ./scout/supporting_data/convert_data/hp_convert_rates.json\ |html-fp-end|. Valid options include legacy Guidehouse scenarios developed as benchmarks for the U.S. Department of Energy's E3HP Initiative ("gh-conservative", "gh-optimistic", "gh-aggressive", "gh-most aggressive") or scenarios produced by endogenously running measure competition and extracting conversion rates from results, such as the "Breakthrough" scenario from the `Buildings Sector Scenarios`_ paper ("bss-brk").
 
 .. note::
    In the absence of the ``--exog_hp_rate_scenario`` option, rates of switching to heat pump measures are determined based on a tradeoff of the capital and operating costs of the candidate heat pump measures against those of competing measures in the analysis, as described in :ref:`ECM-competition`.
@@ -2163,18 +2163,17 @@ In each results tab, rows 2-22 include results summed across the entire ECM port
 .. [#] When ECMs are competed against each other, demand-side heating and cooling ECMs that improve the performance of the building envelope reduce the energy required to meet heating and cooling needs (supply-side energy), and that reduction in energy requirements for heating and cooling is reflected in a reduced baseline for supply-side heating and cooling ECMs. At the same time, supply-side heating and cooling ECMs that are more efficient reduce the energy used to provide heating and cooling services, thus reducing the baseline energy for demand-side ECMs. The description of :ref:`ECM competition <ecm-competition>` in Step 3 of the analysis approach section includes further details regarding supply-side and demand-side heating and cooling energy use balancing.
 
 .. _this plot: https://drive.google.com/file/d/1PNp47uEneuhREx3-AIwPXufXDNpkrZCp/view?usp=sharing
-.. _NREL Cambium scenarios: https://scenarioviewer.nrel.gov
+.. _NLR Cambium scenarios: https://scenarioviewer.nlr.gov
 .. _Scout DECARB scenarios: https://zenodo.org/records/10653885
 .. _EIA Annual Energy Outlook Low Oil and Gas Supply Side Case: https://www.eia.gov/outlooks/aeo/assumptions/case_descriptions.php
 .. _EIA Annual Energy Outlook Low Zero-carbon Technology Cost: https://www.eia.gov/outlooks/aeo/assumptions/case_descriptions.php 
-.. _NREL Cambium Low Renewable Energy Cost Scenario: https://cambium.nrel.gov/?project=579698fe-5a38-4d7c-8611-d0c5969b2e54&mode=view&layout=Default%20Layout
+.. _NLR Cambium Low Renewable Energy Cost Scenario: https://cambium.nlr.gov
 .. _IECC climate regions: https://codes.iccsafe.org/content/IECC2021P1/chapter-3-ce-general-requirements
 .. _AIA: https://www.eia.gov/consumption/residential/reports/images/climatezone-lg.jpg
 .. _AEO Reference Case: https://www.eia.gov/outlooks/aeo/tables_ref.php
 .. _Significant New Alternatives Policy (SNAP): https://www.epa.gov/snap
 .. _AEO Low Oil and Gas Supply: https://www.eia.gov/outlooks/aeo/assumptions/case_descriptions.php
 .. _EIA Reference Case technology documentation: https://www.eia.gov/analysis/studies/buildings/equipcosts/
-.. _E3HP Initiative: https://www.energy.gov/eere/buildings/energy-emissions-and-equity-e3-initiative
 .. _Buildings Sector Scenarios: https://doi.org/10.1038/s41597-026-07616-2
 .. _CBECS 2012: https://www.eia.gov/consumption/commercial/data/2012/bc/cfm/b1.php
 .. _AHS 2019: https://www.census.gov/programs-surveys/ahs/data/interactive/ahstablecreator.html?s_areas=00000&s_year=2019&s_tablename=TABLE16&s_bygroup1=4&s_bygroup2=1&s_filtergroup1=1&s_filtergroup2=1

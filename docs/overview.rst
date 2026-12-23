@@ -27,13 +27,9 @@ Results specify U.S. energy, |CO2|, and cost savings
    * operational energy cost savings (with optional public health cost benefits and fuel price sensitivity scenarios),
    * avoided |CO2| emissions (in million metric tons), with optional assessment of fugitive emissions from natural gas supply-chain methane leakage and equipment refrigerant leakage as well as alternate electric grid decarbonization scenarios,
    * optional stock unit counts, market penetration fractions, and capital investment totals, and
-   * per-unit cost-effectiveness, expressed by multiple financial metrics including `internal rate of return (IRR)`_, `simple payback`_, `cost of conserved energy (CCE)`_, and cost of conserved |CO2| (CCC) (conceptually equivalent to CCE, but should be compared with |CO2| prices).
+   * per-unit cost-effectiveness, expressed by multiple financial metrics including internal rate of return (IRR), simple payback, cost of conserved energy (CCE), and cost of conserved |CO2| (CCC) (conceptually equivalent to CCE, but compared with |CO2| prices; see :ref:`results-cost-effectiveness`).
 
 * Results may be aggregated across multiple ECMs and filtered by variables such as region, building type/vintage, end use, and fuel type.
-
-.. _internal rate of return (IRR): https://numpy.org/numpy-financial/latest/irr.html
-.. _simple payback: https://beopt.nrel.gov/sites/beopt.nrel.gov/files/help/Simple_Payback.htm
-.. _cost of conserved energy (CCE): https://eetd.lbl.gov/ee/price-graphic.html
 
 .. _overview-ecms:
 

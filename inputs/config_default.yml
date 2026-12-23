@@ -3,50 +3,73 @@ ecm_prep:
   ecm_directory: null
   ecm_files: null
   ecm_files_regex: []
-  ecm_packages: []
+  ecm_packages: []  # list of package names or ["*"] for all packages
   site_energy: false
   captured_energy: false
-  alt_regions: EMM
+  alt_regions: EMM  # EMM, State, or AIA
   sect_shapes: false
   rp_persist: false
   verbose: false
-  health_costs: false
+  health_costs: false  # requires alt_regions: EMM
   split_fuel: false
   no_scnd_lgt: false
-  floor_start: null
-  pkg_env_costs: null
-  alt_ref_carb: null
-  adopt_scn_restrict: null
+  no_eff_capt: false
+  floor_start: null  # YYYY or null
+  pkg_env_costs: null  # include HVAC, exclude HVAC, or null
+  alt_ref_carb: null  # MidCase, DECARB-bau, or null
+  adopt_scn_restrict: null  # Max adoption potential, Technical potential, or null
   add_typ_eff: false
   pkg_env_sep: false
-  detail_brkout: []
-  fugitive_emissions: []
+  detail_brkout: []  # regions, buildings, codes/bps, fuel types, or all
+  fugitive_emissions: []  # methane-low/mid/high and/or typical/low-gwp refrigerant, typical refrigerant no phaseout
+  elec_upgrade_costs: shares  # shares, all, ignore, or null
+  price_sensitivity: null  # highelec_lowfossil, lowelec_highfossil, or null
+  ecm_field_updates: null  # key-value pairs matching ECM definition fields, or null
+  no_lnkd_costs:
+    no_lnkd_stk_costs: null  # in_adopt_and_report, in_adopt_only, or null
+    no_lnkd_op_costs: false
+  sub_fed_policy:
+    low_volume_rate: null  # reference, optimistic, aggressive, or null
+    state_appl_regs: null  # reference, optimistic, aggressive, or null
+    bps: null  # reference, optimistic, aggressive, or null
+    bps_comply_res: 1  # 0 to 1
+    bps_comply_com: 1  # 0 to 1
+    codes: null  # reference, optimistic, aggressive, or null
+    code_comply_res: 1  # 0 to 1
+    code_comply_com: 1  # 0 to 1
+  incentives:
+    incentive_levels: aeo  # aeo, reference, optimistic, aggressive, or aggressive state
+    incentive_restrictions: null  # all, no ira, no electric, no fossil, no federal, no sub-federal, no federal electric, no federal fossil, no sub-federal electric, no sub-federal fossil, no sub-fed fossil, or null
+  report_stk:
+    num_units: false
+    cap_invest: false
   tsv_metrics:
-    tsv_type: null
-    tsv_daily_hr_restrict: null
-    tsv_sys_shape_case: null
-    tsv_season: null
-    tsv_energy_agg: null
-    tsv_power_agg: null
-    tsv_average_days: null
+    tsv_type: null  # energy, power, or null
+    tsv_daily_hr_restrict: null  # all, peak, low, or null
+    tsv_sys_shape_case: null  # total reference, total high renewables, net renewable reference, net renewable high renewables, or null
+    tsv_season: null  # summer, winter, intermediate, or null
+    tsv_energy_agg: null  # sum, average, or null
+    tsv_power_agg: null  # peak, average, or null
+    tsv_average_days: null  # all, weekdays, weekends, or null
   exog_hp_rates:
-    exog_hp_rate_scenario: null
+    exog_hp_rate_scenario: null  # gh-conservative, gh-optimistic, gh-aggressive, gh-most aggressive, bss-brk, or null
     switch_all_retrofit_hp: false
   grid_decarb:
-    grid_decarb_level: null
-    grid_assessment_timing: null
+    grid_decarb_level: null  # 95by2050, 100by2035, DECARB-mid, DECARB-high, or null
+    grid_assessment_timing: null  # before, after, or null
   retrofits:
-    retrofit_type: null
-    retrofit_multiplier: null
-    retrofit_mult_year: null
+    retrofit_type: null  # constant, increasing, or null
+    retrofit_multiplier: null  # number or null (only for increasing)
+    retrofit_mult_year: null  # YYYY or null (only for increasing)
   high_data_ctr: false
 run:
   results_directory: null
   verbose: false
   mkt_fracs: false
-  trim_results: null
-  report_stk: false
+  report_custom_yrs: []  # list of years (YYYY), or [] for all years
+  trim_vars: false
   report_cfs: false
   no_comp: false
   high_res_comp: false
+  write_elec_conv_fracs: false
   first_cost_choice: false

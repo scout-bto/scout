@@ -23,7 +23,7 @@ If you're new to Scout, this is the right place to get started. Steps for runnin
 2. Create new ECM definition(s) (optional)
 ------------------------------------------
 
-Follow :ref:`tuts-1` to develop your own ECM definition(s) using a text editor and save the resulting JSON file(s) in the |html-filepath| ./ecm_definitions |html-fp-end| folder (or another directory specified with ``--ecm_directory``).
+Follow :ref:`tuts-1` to develop your own ECM definition(s) using a text editor and save the resulting JSON file(s) in the |html-filepath| ./ecm_definitions |html-fp-end| folder (or another directory specified with ``--ecm_directory``). To create or update many ECMs at once, you can also use the spreadsheet (Excel/CSV) batch-generation workflow (see :ref:`ecm-spreadsheet`).
 
 .. _qsg-cmdline-step:
 
