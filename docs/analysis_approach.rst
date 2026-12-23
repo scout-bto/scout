@@ -354,7 +354,7 @@ The baseline calculations above are applied separately to each baseline segment 
 
    E_{X,y} = E^{site}_{X,y}\, F_{X,y}, \qquad C_{X,y} = E_{X,y}\, I_{X,y}, \qquad P_{X,y} = E_{X,y}\, p_{X,y}
 
-where :math:`E^{site}_{X,y}` is the segment's site energy use from the AEO (split between new and existing buildings by the share of buildings or floor area constructed during the modeling time horizon), :math:`F_{X,y}` is the site-source conversion factor for the segment's fuel (1 if results are reported in site energy), and :math:`I_{X,y}` and :math:`p_{X,y}` are the |CO2| intensity and price of that fuel per unit of energy in the segment's region. |CO2| costs multiply :math:`C_{X,y}` by the `social cost of greenhouse gases`_. An ECM's total baseline in year :math:`y` sums these quantities over all segments in its applicable baseline market (e.g., :math:`E_y = \sum_{X} E_{X,y}`).
+where :math:`E^{site}_{X,y}` is the segment's site energy use from the AEO (split between new and existing buildings by the share of buildings or floor area constructed during the modeling time horizon), :math:`F_{X,y}` is the site-source conversion factor for the segment's fuel (1 if results are reported in site energy), and :math:`I_{X,y}` and :math:`p_{X,y}` are the |CO2| intensity and price of that fuel per unit of energy in the segment's region. |CO2| costs multiply :math:`C_{X,y}` by the `social cost of greenhouse gases`_. Scout also calculates baseline equipment (stock) costs alongside efficient-case equipment costs (see :eq:`eq-stock-cost`). An ECM's total baseline in year :math:`y` sums these quantities over all segments in its applicable baseline market (e.g., :math:`E_y = \sum_{X} E_{X,y}`).
 
 Calculating total efficient energy, |CO2|, and cost (uncompeted)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -438,7 +438,7 @@ where :math:`\gamma_{X,y}` is 0 before the ECM's market entry year and 1 afterwa
 
 where :math:`\Phi_{X,y}` is the share of the captured stock that was captured in year :math:`y`, and :math:`\overline{RP}_{X,y} = RP_{X,y}` through the market entry year.
 
-**Efficient energy and** |CO2|. The segment's efficient-case energy use and |CO2| emissions combine the captured stock, at the ECM's performance, with the uncaptured stock, at baseline performance:
+**Efficient energy, CO**\ :sub:`2`\ **, and cost.** The segment's efficient-case energy use, |CO2| emissions, and energy cost combine the captured stock, at the ECM's performance, with the uncaptured stock, at baseline performance:
 
 .. math::
    :label: eq-efficient-energy
@@ -450,9 +450,28 @@ where :math:`\Phi_{X,y}` is the share of the captured stock that was captured in
 
    C^{eff}_{X,y} = C_{X,y}\left[\sigma_{X,y}\,\overline{RP}_{X,y}\,k^{ss}_{X,y}\,k^{CO_2}_{X,y} + \left(1-\sigma_{X,y}\right)\right]
 
-where :math:`k^{ss}_{X,y}` and :math:`k^{CO_2}_{X,y}` are the ratios of the ECM's fuel to the baseline fuel's site-source conversion factor and |CO2| intensity, respectively; both equal 1 unless the ECM switches fuels. Efficient-case energy costs are calculated in the same way using fuel prices, and |CO2| costs multiply :math:`C^{eff}_{X,y}` by the `social cost of greenhouse gases`_. The same equations, with :math:`c_{X,y}` in place of :math:`\sigma_{X,y}`, give the competed portion of the efficient case that is used in ECM competition (:ref:`step 3 <analysis-step-3>`).
+.. math::
+   :label: eq-efficient-cost
 
-The ECM's total uncompeted baseline and efficient results are the sums of these quantities across all of the segments in its applicable baseline market. For clarity, the equations omit several optional adjustments: time sensitive valuation features, backup fuel fractions for fuel switching ECMs, market scaling fractions, and secondary heating and cooling effects of lighting ECMs.
+   P^{eff}_{X,y} = P_{X,y}\left[\sigma_{X,y}\,\overline{RP}_{X,y}\,k^{ss}_{X,y}\,k^{p}_{X,y} + \left(1-\sigma_{X,y}\right)\right]
+
+where :math:`k^{ss}_{X,y}`, :math:`k^{CO_2}_{X,y}`, and :math:`k^{p}_{X,y}` are the ratios of the ECM's fuel to the baseline fuel's site-source conversion factor, |CO2| intensity, and price per unit of energy, respectively; all three equal 1 unless the ECM switches fuels (in which case the captured stock is priced at the switched-to fuel's price). |CO2| costs multiply :math:`C^{eff}_{X,y}` by the `social cost of greenhouse gases`_. The same equations, with :math:`c_{X,y}` in place of :math:`\sigma_{X,y}`, give the competed portion of the efficient case that is used in ECM competition (:ref:`step 3 <analysis-step-3>`).
+
+**Equipment (stock) costs.** Scout also calculates the aggregate capital cost consumers pay for equipment in both the baseline and efficient cases, anchored on the captured stock :math:`S^{m}_{X,y}` for direct comparison:
+
+.. math::
+   :label: eq-stock-cost
+
+   K_{X,y} = S^{m}_{X,y}\, u^{base}_{X,y}, \qquad
+   K^{eff}_{X,y} =
+   \begin{cases}
+   S^{m}_{X,y}\, u^{m}_{X,y}, & \text{full-service ECM}\\[1ex]
+   S^{m}_{X,y}\left(u^{m}_{X,y} + u^{base}_{X,y}\right), & \text{add-on ECM}
+   \end{cases}
+
+where :math:`u^{base}_{X,y}` and :math:`u^{m}_{X,y}` are the installed unit costs of the baseline technology and the ECM in year :math:`y` (with stock converted to capacity units where commercial equipment costs are per unit of capacity). Replacing :math:`S^{m}_{X,y}` with the year-:math:`y` competed captured stock :math:`\gamma_{X,y}\, c_{X,y}\, S_{X,y}` gives the competed baseline and efficient stock costs.
+
+The ECM's total uncompeted baseline and efficient results are the sums of these quantities across all of the segments in its applicable baseline market. For clarity, the equations omit several optional adjustments: time sensitive valuation features, backup fuel fractions for fuel switching ECMs, and market scaling fractions.
 
 .. _analysis-packages:
 
@@ -467,8 +486,8 @@ Combining ECMs into packages
       * any user-specified benefits from packaging are applied: an ``energy savings increase`` reduces the package's efficient-case energy use, |CO2| emissions, and associated costs by the given fraction, and a ``cost reduction`` reduces the package's installed cost by the given fraction.
 
    * The package's market entry year is the earliest, and its market exit year the latest, across its contributing equipment ECMs; its lifetime is the average lifetime of those ECMs.
-   * By default, the installed cost of an HVAC equipment and envelope package includes only the HVAC equipment costs. With the ``--pkg_env_costs`` :ref:`option <tuts-3-cmd-opts>`, envelope costs are added (for commercial buildings, after converting them from units of floor area to the heating or cooling service demand units of the equipment costs). Its "include HVAC" setting also keeps the contributing equipment-only ECMs in the analysis to compete with the packages; its "exclude HVAC" setting does not.
-   * With the ``--pkg_env_sep`` :ref:`option <tuts-3-cmd-opts>`, each HVAC equipment and envelope package is also prepared as a "(CF)" counterfactual in which the contributing HVAC equipment ECMs are held at baseline performance and cost, so that the impacts of the envelope portion of the package can be isolated.
+   * By default, the installed cost of an HVAC equipment and envelope package includes only the HVAC equipment costs. With the ``--pkg_env_costs`` :ref:`option <tuts-3-cmd-opts>`, only the incremental portion of the envelope cost (rather than the full envelope cost) is added to the HVAC equipment cost, effectively making the package a higher-cost HVAC option (for commercial buildings, after converting envelope costs from units of floor area to the heating or cooling service demand units of the equipment costs). Its "include HVAC" setting also keeps the contributing equipment-only ECMs in the analysis to compete with the packages; its "exclude HVAC" setting does not.
+   * With the ``--pkg_env_sep`` :ref:`option <tuts-3-cmd-opts>`, each HVAC equipment and envelope package is also prepared as a "(CF)" counterfactual in which the contributing HVAC equipment ECMs are competed at baseline performance and cost (without envelope), so that the impacts of the envelope portion of the package can be isolated.
 
 .. _analysis-package-equations:
 
@@ -485,9 +504,9 @@ Package overlap equations
 .. math::
    :label: eq-pkg-direct-eff
 
-   E^{eff,pkg}_{m} = w_m \left( E^{eff}_{m} - RP^{c}_{m}\, \bar{s}_{-m} \right), \qquad RP^{c}_{m} = 1 - \frac{s_m}{\sigma_m\, E}, \qquad \bar{s}_{-m} = \frac{\sum_{o} s_o^{2}}{\sum_{o} s_o}
+   E^{eff,pkg}_{m} = w_m \left( E^{eff}_{m} - RP^{c}_{m}\, \bar{s}_{-m} \right), \qquad RP^{c}_{m} = 1 - \frac{s_m}{\sigma_m\, E}, \qquad \bar{s}_{-m} = \sum_{o} \left(\frac{s_o}{\sum_{o'} s_{o'}}\right) s_o
 
-where :math:`RP^{c}_{m}` is ECM :math:`m`'s relative performance on the stock it captures (:math:`\sigma_m` from :eq:`eq-captured-stock`) and :math:`\bar{s}_{-m}` is the savings-weighted average savings of the other ECMs (equal to :math:`s_o` when there is only one other ECM). The package's baseline and efficient results in the segment are the sums of :math:`E^{pkg}_{m}` and :math:`E^{eff,pkg}_{m}` over its ECMs. The ECM's stock is scaled by :math:`w_m`, and its |CO2| emissions and energy costs are adjusted by the same factors as its energy use.
+where :math:`RP^{c}_{m}` is ECM :math:`m`'s relative performance on the stock it captures (:math:`\sigma_m` from :eq:`eq-captured-stock`) and :math:`\bar{s}_{-m}` is the savings-weighted average savings of the other ECMs, weighting each other ECM :math:`o` by its share of the other ECMs' combined savings (equal to :math:`s_o` when there is only one other ECM). The package's baseline and efficient results in the segment are the sums of :math:`E^{pkg}_{m}` and :math:`E^{eff,pkg}_{m}` over its ECMs. The ECM's stock is scaled by :math:`w_m`, and its |CO2| emissions and energy costs are adjusted by the same factors as its energy use.
 
 For example, consider a segment with baseline energy use :math:`E = 100` units, a heat pump ECM (A) that captures half of the segment's stock (:math:`\sigma_A = 0.5`) and saves 30% on it (:math:`\overline{RP}_A = 0.7`), and a controls ECM (B) for the same heat pumps that captures 80% of the stock (:math:`\sigma_B = 0.8`) and saves 10% on it (:math:`\overline{RP}_B = 0.9`).
 
@@ -635,7 +654,7 @@ In both sectors, an ECM that is not on the market in year :math:`y` has a market
    c_{X,y}\, \theta_{X,y,m} + \left(1 - c_{X,y}\right) a_{X,y-1,m}, & \text{otherwise}
    \end{cases}
 
-where :math:`y_0` is the earliest market entry year across the competing ECMs and :math:`c_{X,y}` is the competed fraction of the segment's stock (:eq:`eq-competed-fraction`). The ECM's uncompeted baseline and efficient stock, energy use, |CO2| emissions, and costs in the segment (:eq:`eq-baseline` to :eq:`eq-efficient-carbon`) are then multiplied by :math:`a_{X,y,m}`, and its competed portion by :math:`\theta_{X,y,m}`. For an ECM that enters the market after :math:`y_0`, its captured stock and relative performance are further adjusted to exclude the stock competed before its market entry.
+where :math:`y_0` is the earliest market entry year across the competing ECMs and :math:`c_{X,y}` is the competed fraction of the segment's stock (:eq:`eq-competed-fraction`). The ECM's uncompeted baseline and efficient stock, energy use, |CO2| emissions, and costs in the segment (:eq:`eq-baseline` to :eq:`eq-stock-cost`) are then multiplied by :math:`a_{X,y,m}`, and its competed portion by :math:`\theta_{X,y,m}`. For an ECM that enters the market after :math:`y_0`, its captured stock and relative performance are further adjusted to exclude the stock competed before its market entry.
 
 .. __: https://www.eia.gov/analysis/pdfpages/m067index.php
 .. __: https://www.eia.gov/analysis/pdfpages/m066index.php
