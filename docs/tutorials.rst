@@ -145,8 +145,8 @@ For this example, LED troffers are likely to replace linear fluorescent bulbs, t
     "technology": ["T5 F28", "T8 F28 High-efficiency/High-Output", "T8 F32 Commodity", "T8 F59 High Efficiency", "T8 F59 Typical Efficiency", "T8 F96 High Output"],
     ...}
 
-.. __: https://github.com/trynthink/scout/blob/master/1999%20Residential%20heating%20and%20cooling%20loads%20component%20analysis.pdf
-.. __: https://github.com/trynthink/scout/blob/master/1999%20Commercial%20heating%20and%20cooling%20loads%20component%20analysis.pdf
+.. __: https://github.com/scout-bto/scout/blob/master/scout/supporting_data/thermal_loads_data/1999%20Residential%20heating%20and%20cooling%20loads%20component%20analysis.pdf
+.. __: https://github.com/scout-bto/scout/blob/master/scout/supporting_data/thermal_loads_data/1999%20Commercial%20heating%20and%20cooling%20loads%20component%20analysis.pdf
 .. _AEO: https://www.eia.gov/analysis/studies/buildings/equipcosts/pdf/full.pdf
 
 
@@ -579,7 +579,7 @@ In the second case, the custom savings shape represents hourly load impacts for 
 In this example, the supporting CSV file path is |html-filepath| ./ecm_definitions/energyplus_data/savings_shapes/sample_8760.csv. |html-fp-end| The CSV file must include the following data (by column name):
 
 * *Hour of Year*. Hour of the simulated year, spanning 1 to 8760. The simulated year must match the `reference year`_ in terms of starting day of the week (Sunday) and total number of days (365).
-* *Climate Zone*. Applicable `ASHRAE 90.1-2016 climate zone`_ (see Table 2); currently, only the 14 contiguous U.S. climate zones (2A through 7) are supported.
+* *Climate Zone*. Applicable ASHRAE 90.1-2016 climate zone; currently, only the 14 contiguous U.S. climate zones (2A through 7) are supported.
 * *Net Load Version*. This column indicates the one or two representative `EIA Electricity Market Module (EMM)`_ net utility system load `profiles`_ for the given climate zone that determine energy flexibility measure characteristics (e.g., targeted shed/shift periods) for that climate zone; this distinction is only relevant to flexibility measures. :numref:`tsv-nl-tab` summarizes default periods of net peak and low system demand under the `AEO Low Oil and Gas Supply` side case for each ASHRAE climate zone in the summer (S) and winter (W); the "Version" column of :numref:`tsv-nl-tab` indicates cases where two system load profiles are used to define these peak/low demand periods for a given climate zone.
 
 .. _tsv-nl-tab:
@@ -707,9 +707,8 @@ In this example, the first feature will represent baseline load shedding between
 A commercial load shedding and shifting ECM is :ref:`available for download <ecm-download-com-multiple>`.
 
 .. _2019 EIA Electricity Market Module (EMM) regions: https://www.eia.gov/outlooks/aeo/pdf/f2.pdf
-.. _Standard Scenarios Mid Case: https://www.nrel.gov/docs/fy24osti/87724.pdf
+.. _Standard Scenarios Mid Case: https://www.osti.gov/biblio/2222382
 .. _reference year: https://asd.gsfc.nasa.gov/Craig.Markwardt/doy2006.html
-.. _ASHRAE 90.1-2016 climate zone: https://www.ashrae.org/File%20Library/Conferences/Specialty%20Conferences/2018%20Building%20Performance%20Analysis%20Conference%20and%20SimBuild/Papers/C008.pdf
 .. _EIA Electricity Market Module (EMM): https://www.eia.gov/outlooks/aeo/nems/documentation/archive/pdf/m068(2018).pdf
 .. _ResStock: https://resstock.readthedocs.io/en/latest/
 .. _DOE Commercial Prototypes: https://www.energycodes.gov/prototype-building-models#Commercial
@@ -1111,7 +1110,7 @@ Probability distributions can be added to the installed cost, energy efficiency,
 
 Where permitted, probability distributions are specified using a list. The first entry in the list identifies the desired distribution. Subsequent entries in the list correspond to the required and optional parameters that define that distribution type, according to the `numpy.random module documentation`_, excluding the optional "size" parameter. [#]_ The |supported-distributions| distributions are currently supported. (Note that the normal and log-normal distributions' scale parameter is standard deviation, not variance.)
 
-.. _numpy.random module documentation: https://docs.scipy.org/doc/numpy/reference/routines.random.html
+.. _numpy.random module documentation: https://numpy.org/doc/stable/reference/random/index.html
 
 For a given ECM, if the installed cost is known to vary uniformly between 1585 and 2230 $/unit, that range can be specified with a probability distribution. ::
 
@@ -1510,22 +1509,22 @@ The additional ECM preparation options are described further here.
 
 Configuration file
 ******************
-``--yaml`` specifies the filepath to a yaml configuration file, as described in the :ref:`Tutorial 2 <tuts-2>`. This file provides an alternative way of defining the command line arguments below. Additional arguments passed via the command line will take precedence over those defined in the yaml file.
+``--yaml`` (or ``-y``) specifies the filepath to a yaml configuration file, as described in :ref:`Tutorial 2 <tuts-2>`. This file provides an alternative way of defining the command line arguments below. Additional arguments passed via the command line will take precedence over those defined in the yaml file.
 
 .. _opts_specify_ecm:
 
 Specify ECM files and packages
 ******************************
-``--ecm_directory`` defines the directory that stores all ECM definition files, savings shapes, and the package_ecms.json file. If not provided, |html-filepath| ./ecm_definitions |html-fp-end| will be used.
+``--ecm_directory`` defines the directory that stores all ECM definition files, savings shapes, and the |html-filepath| package_ecms.json |html-fp-end| file. The path can be absolute or relative to the configuration file or current working directory. If not provided, |html-filepath| ./ecm_definitions |html-fp-end| will be used.
 
 .. note::
    The default path, |html-filepath| ./ecm_definitions |html-fp-end|, is referenced throughout the documentation, but this path can be changed with the use of this argument.
 
-``--ecm_files`` selects a subset of ECM definitions within the ECM directory. Values must contain exact matches to the ECM definition file names in ``--ecm_directory``, excluding the file extension.
+``--ecm_files`` selects a subset of ECM definitions within the ECM directory. Values must contain exact matches to the ECM definition file names in ``--ecm_directory``, excluding the file extension. If omitted, all files within ``--ecm_directory`` will be prepared (subject to ``--ecm_files_regex``, if provided).
 
 ``--ecm_files_regex`` selects a subset of ECM definitions within the ECM directory using a list of regular expressions. Each value will be matched to file names in ``--ecm_directory``.
 
-``--ecm_packages`` selects a subset of ECM packages; values must correspond with package_ecms.json package names in the ECM directory. If no list is provided, all packages will be used so long as their ECM definitions are present; if an empty list is provided, no packages will be used. Packages that require ECM definitions not specified through ``--ecm_directory``, ``--ecm_files``, and/or ``--ecm_files_regex`` will be skipped and a warning will be issued.
+``--ecm_packages`` selects ECM packages; values must correspond with |html-filepath| package_ecms.json |html-fp-end| package names in the ECM directory. If no list or an empty list is provided, no packages will be used. Include an asterisk (``"*"``) in the list to prepare all packages present in |html-filepath| package_ecms.json\ |html-fp-end|. Contributing ECMs for specified packages will automatically be prepared regardless of their presence in ``--ecm_directory``, ``--ecm_files``, and/or ``--ecm_files_regex``.
 
 .. _alt-regions-opt:
 
@@ -1544,11 +1543,11 @@ Site energy
 
 Restricted adoption scenarios
 ******************************
-``--adopt_scn_restrict`` limits ECM preparation and analysis to one of the two default adoption scenarios (see :ref:`overview-adoption`). Valid opions include either "Max adoption potential" or "Technical potential".
+``--adopt_scn_restrict`` limits ECM preparation and analysis to one of the two default adoption scenarios (see :ref:`overview-adoption`). Valid options include either "Max adoption potential" or "Technical potential".
 
 Detailed results breakouts
 **************************
-``--detail_brkout`` reports regional, building type, and/or fuel type breakouts of results at the highest possible resolution. Valid options include at least one of "regions", "buildings", "fuel types", and "all". If "regions" is included, then ``--alt_regions`` must be set to "EMM". If "fuel types" is included, then ``--split_fuel`` must be false.
+``--detail_brkout`` reports regional, building type, and/or fuel type breakouts of results at higher resolution. Valid options include one or more of "regions", "buildings", "codes/bps", "fuel types", and "all". The "codes/bps" option sets the minimum building type/vintage breakouts needed to assess building codes and performance standards, and cannot be combined with "buildings" (combining them falls back to the default breakouts without a warning). The "all" option selects all three breakout categories ("regions", "buildings", and "fuel types"). If "regions" is included, ``--alt_regions`` must be set to "EMM" or "State". If "fuel types" is included, ``--split_fuel`` must also be enabled.
 
 .. note::
    Default regional breakouts depend on the :ref:`region selection <ecm-baseline_climate-zone>` for the current run. An :ref:`AIA <cz-reg>` region selection does not have a more detailed breakout option. An :ref:`EMM <emm-reg>` region selection defaults to reporting breakouts for a higher-level aggregation of those 25 regions into 11 broader regions that are similar to the `2019 EPA AVERT regions`_ but separate the Great Basin from the Northwest region; the detailed breakout option resolves results by all 25 EMM regions. Finally, a :ref:`U.S. state <state-reg>` region selection defaults to reporting breakouts by the 9 `U.S. Census Divisions`_; the detailed breakout option resolves results by all contiguous U.S. states plus the District of Columbia.
@@ -1563,14 +1562,19 @@ High electric grid decarbonization
 ``--grid_assessment_timing`` selects whether avoided emissions and costs from non-fuel switching measures should be assessed *before* or *after* accounting for additional grid decarbonization beyond the Reference Case, by specifying either "before" or "after" with this argument. Avoided emissions and costs for fuel switching measures will always be assessed *after* accounting for additional grid decarbonization beyond the Reference Case. This argument is only applicable if ``--grid_decarb_level`` is also provided.
 
 .. note::
-   Annual emissions intensities for the more aggressive grid decarbonization scenarios are drawn from the `NREL Cambium scenarios`_ and the `Scout DECARB scenarios`_ and are found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| . Annual electricity price data (also found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| ) and hourly electricity emissions and price data for the more aggressive grid decarbonization scenarios (found in |html-filepath| ./scout/supporting_data/tsv_data |html-fp-end| ) are drawn from different sources --- the `EIA Annual Energy Outlook Low Zero-carbon Technology Cost`_ for the annual electricity price data, and the `NREL Cambium Low Renewable Energy Cost Scenario`_ for the hourly data.
+   Annual emissions intensities for the more aggressive grid decarbonization scenarios are drawn from the `NLR Cambium scenarios`_ and the `Scout DECARB scenarios`_ and are found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| . Annual electricity price data (also found in |html-filepath| ./scout/supporting_data/convert_data |html-fp-end| ) and hourly electricity emissions and price data for the more aggressive grid decarbonization scenarios (found in |html-filepath| ./scout/supporting_data/tsv_data |html-fp-end| ) are drawn from different sources --- the `EIA Annual Energy Outlook Low Zero-carbon Technology Cost`_ for the annual electricity price data, and the `NLR Cambium Low Renewable Energy Cost Scenario`_ for the hourly data.
 
 .. note::
-   Currently the ``--grid_decarb`` option is not supported for state regions; if state regions are selected alongside the ``--grid_decarb`` option, the code will automatically switch the run to EMM regions while warning the user.
+   Currently the ``--grid_decarb_level`` option is not supported for AIA climate regions; if AIA regions are selected alongside ``--grid_decarb_level``, the code will automatically switch the run to EMM regions while warning the user.
+
+Fuel price sensitivity
+**********************
+
+``--price_sensitivity`` selects supply-side fuel price scenarios with relatively high electricity prices and low natural gas prices ("highelec_lowfossil"), or relatively low electricity prices and high natural gas prices ("lowelec_highfossil"). This option is ignored if ``--grid_decarb_level`` is also specified.
 
 Exogenous heat pump switching rates
 ***********************************
-``--exog_hp_rate_scenario`` imposes externally determined rates of technology and/or fuel switching from fossil- or resistance-based equipment to heat pump technologies, with the default rates available in |html-filepath| ./scout/supporting_data/convert_data/hp_convert_rates |html-fp-end|. When this option is provided, users must select one four scenarios of switching rates: "conservative", "optimistic", "aggressive", or "most aggressive". These scenarios were developed by Guidehouse as benchmarks for the U.S Department of Energy's `E3HP Initiative`_.
+``--exog_hp_rate_scenario`` imposes externally determined rates of technology and/or fuel switching from fossil- or resistance-based equipment to heat pump/electric technologies, with the default rates available in |html-filepath| ./scout/supporting_data/convert_data/hp_convert_rates.json\ |html-fp-end|. Valid options include legacy Guidehouse scenarios developed as benchmarks for the U.S. Department of Energy's E3HP Initiative ("gh-conservative", "gh-optimistic", "gh-aggressive", "gh-most aggressive") or scenarios produced by endogenously running measure competition and extracting conversion rates from results, such as the "Breakthrough" scenario from the `Buildings Sector Scenarios`_ paper ("bss-brk").
 
 .. note::
    In the absence of the ``--exog_hp_rate_scenario`` option, rates of switching to heat pump measures are determined based on a tradeoff of the capital and operating costs of the candidate heat pump measures against those of competing measures in the analysis, as described in :ref:`ECM-competition`.
@@ -1578,13 +1582,13 @@ Exogenous heat pump switching rates
 .. note::
    Currently the ``--exog_hp_rate_scenario`` option is not supported for AIA climate regions; if AIA climate regions are selected alongside the ``--exog_hp_rate_scenario`` option, the code will automatically switch the run to EMM regions while warning the user.
 
-``--switch_all_retrofit_hp`` selects whether the exogenous rates should be applied to early retrofit decisions (as well as to decisions regarding regular replacements and new construction) or if all early retrofit decisions should be assumed to switch to the candidate heat pump technology. Note that while the exogenous rates were developed to describe rates of switching of heating and water heating technologies to heat pumps, rates of natural gas heating conversions are also applied to the cooking end use. This argument is only applicable if ``--exog_hp_rate_scenario`` is specified.
+``--switch_all_retrofit_hp`` (only relevant to Guidehouse ``gh-*`` scenarios) selects whether early retrofit decisions should all be assumed to convert to the candidate heat pump/electric technology (when enabled) or be subject to the same exogenous conversion rates as regular replacements and new construction. Note that while the exogenous rates were developed to describe rates of switching of heating and water heating technologies to heat pumps, rates of natural gas heating conversions are also applied to the cooking end use. This argument is only applicable if both ``--exog_hp_rate_scenario`` and ``--retrofit_type`` are specified.
 
 
 Assessment of fugitive emissions
 ********************************
 
-``--fugitive_emissions`` enables assessment of |CO2|-equivalent emissions from two fugitive sources: 1) increased emissions from leakage of equipment refrigerants (e.g., for HVAC and refrigeration equipment), and 2) avoided emissions from reducing natural gas consumption and its fugitive emissions from leakage throughout the natural gas supply chain. Supplementary data and reference information for both of these sources are available in |html-filepath| ./scout/supporting_data/convert_data/fugitive_emissions_convert.json\ |html-fp-end|. When this option is selected, the user must provide at least one of "methane-low", "methane-mid", "methane-high", low-gwp refrigerant", "typical refrigerant", and "typical refrigerant no phaseout". Valid options include one option, a combination of one of the three "methane\*" and one of the three "\*refrigerant\*" options. When including more than one, Scout will assess fugitive emissions for the sources together. For fugitive emissions from methane leakage, the user must specify whether lower bound methane leakage rates ("methane-low"), mid-range methane leakage rates ("methane-mid"), or upper bound methane leakage rates ("methane-high") are desired. For fugitive emissions from equipment refrigerant leakage, the user will specify whether to assume that measures use market-available refrigerants and that those refrigerants phase out according to U.S. EPA's phase-out rules under the `Significant New Alternatives Policy (SNAP)`_ ("typical refrigerant"), that measures use market-available refrigerants with no phase-out requirements ("typical refrigerant no phaseout") or to assume that measures use low-GWP refrigerants ("low-gwp refrigerant"). 
+``--fugitive_emissions`` enables assessment of |CO2|-equivalent emissions from two fugitive sources: 1) increased emissions from leakage of equipment refrigerants (e.g., for HVAC and refrigeration equipment), and 2) avoided emissions from reducing natural gas consumption and its fugitive emissions from leakage throughout the natural gas supply chain. Supplementary data and reference information for both of these sources are available in |html-filepath| ./scout/supporting_data/convert_data/fugitive_emissions_convert.json\ |html-fp-end|. When this option is selected, the user must provide at least one of "methane-low", "methane-mid", "methane-high", "low-gwp refrigerant", "typical refrigerant", and "typical refrigerant no phaseout". Valid options include one option, or a combination of one of the three "methane\*" and one of the three "\*refrigerant\*" options. When including more than one, Scout will assess fugitive emissions for the sources together. For fugitive emissions from methane leakage, the user must specify whether lower bound methane leakage rates ("methane-low"), mid-range methane leakage rates ("methane-mid"), or upper bound methane leakage rates ("methane-high") are desired. For fugitive emissions from equipment refrigerant leakage, the user will specify whether to assume that measures use market-available refrigerants and that those refrigerants phase out according to U.S. EPA's phase-out rules under the `Significant New Alternatives Policy (SNAP)`_ ("typical refrigerant"), that measures use market-available refrigerants with no phase-out requirements ("typical refrigerant no phaseout"), or to assume that measures use low-GWP refrigerants ("low-gwp refrigerant").
 
 .. note::
    Currently the ``--fugitive_emissions`` option is not supported for AIA climate regions; if AIA climate regions are selected alongside the ``--fugitive_emissions`` option, the code will automatically switch the run to EMM regions while warning the user.
@@ -1611,7 +1615,7 @@ Add Reference Case measures
 Raise technology performance floor
 **********************************
 
-``--floor_start [year]`` sets a year by which any measures at the ENERGY STAR, IECC, and/or 90.1 performance levels in the analysis (as identified by those measures' :ref:`json-name` attribute) represent the minimum performance level for market-available technologies. Beginning in that year, any Reference Case technologies in the analysis (specified via the ``--add_typ_eff`` option above) will exit the market and will no longer factor into measure competition. If a user has not represented any Reference Case technologies in the measure set (e.g., they have not specified the ``--add_typ_eff`` option), the year specified alongside ``floor_start`` will override the :ref:`json-market_entry_year` attribute for all measures in the analysis and no measure will enter the market before that year.
+``--floor_start [year]`` sets a year by which any measures at the ENERGY STAR, IECC, and/or 90.1 performance levels in the analysis (as identified by those measures' :ref:`json-name` attribute) represent the minimum performance level for market-available technologies. Beginning in that year, any Reference Case technologies in the analysis (specified via the ``--add_typ_eff`` option above) will exit the market and will no longer factor into measure competition. If a user has not represented any Reference Case technologies in the measure set (e.g., they have not specified the ``--add_typ_eff`` option), the year specified alongside ``--floor_start`` will override the :ref:`json-market_entry_year` attribute for all measures in the analysis and no measure will enter the market before that year.
 
 .. note::
    The lowest-performing measures in a Scout analysis act as a performance "floor" for the building technology options that are market-available in a given year and thus operate akin to a minimum energy performance code or standard. The ``--floor_start`` option may be useful in exploring the effects of implementing a global minimum performance level that is consistent with current ENERGY STAR/IECC/90.1 specifications by different years in the modeling time horizon.
@@ -1620,11 +1624,11 @@ Raise technology performance floor
 Specify early retrofit rates
 ****************************
 
-``--retrofit_type`` assumes that a certain portion of technologies are replaced before the end of their useful life each year at a component-specific rate, on top of the portion that is regularly replaced at end-of-life. When this option is passed, the user must specify one of "constant" or "increasing", which defines whether the early retrofit rates should remain constant over time or escalated to achieve a certain multiplier by a certain year (e.g., 4X the starting rates by 2035), respectively. If applying a multipler ("increasing"), then ``--retrofit_multiplier`` and ``--retrofit_mult_year`` must also be specified. Component-specific rate assumptions are reported in :numref:`retro-tab`.
+``--retrofit_type`` assumes that a certain portion of technologies are replaced before the end of their useful life each year at a component-specific rate, on top of the portion that is regularly replaced at end-of-life. When this option is passed, the user must specify one of "constant" or "increasing", which defines whether the early retrofit rates should remain constant over time or escalated to achieve a certain multiplier by a certain year (e.g., 4X the starting rates by 2035), respectively. If applying a multiplier ("increasing"), then ``--retrofit_multiplier`` and ``--retrofit_mult_year`` must also be specified. Component-specific rate assumptions are reported in :numref:`retro-tab`.
 
-``--retrofit_multiplier`` designates the factor by which early retrofit rates are multiplied. Only applicable if ``--retrofit_type`` is specified.
+``--retrofit_multiplier`` designates the factor by which early retrofit rates are multiplied. Only applicable if ``--retrofit_type`` is set to "increasing".
 
-``--retrofit_mult_year`` designates the year by which the retrofit multiplier is achieved. Only applicable if ``--retrofit_type`` is specified.
+``--retrofit_mult_year`` designates the year by which the retrofit multiplier is achieved. Only applicable if ``--retrofit_type`` is set to "increasing".
 
 .. _retro-tab:
 .. table:: Assumed values and sources for component-specific early retrofit rates. [#]_
@@ -1675,14 +1679,57 @@ Isolate W/E impacts in ECM packages
 
 Reflect W/E costs in ECM packages
 *********************************
-``--pkg_env_costs`` reflects the installed cost of W/E technologies that are included in HVAC + W/E :ref:`ECM packages <package-ecms>` in the overall installed costs for the package. The user must specify either "include HVAC" or "exclude HVAC" as the value for this argument.
+``--pkg_env_costs`` reflects the installed cost of W/E technologies that are included in HVAC + W/E :ref:`ECM packages <package-ecms>` in the overall installed costs for the package, and controls whether HVAC-only versions of those packages are also included in measure competition. The user must specify either "include HVAC" (prepare HVAC-only versions of all HVAC/envelope packages for measure competition) or "exclude HVAC" (exclude HVAC-only versions from measure competition).
 
 .. note::
    By default, W/E costs are excluded from the overall costs of an HVAC + W/E package to harmonize the handling of costs in such packages with the approach of Scout's technology choice models, which are drawn from EIA National Energy Modeling System (NEMS) data on HVAC equipment costs and sales only.
 
+Linked end-use cost handling
+****************************
+``--no_lnkd_stk_costs`` controls whether measures that span heating or cooling and other end uses count stock capital costs for only the anchor end use (default anchor is heating) rather than all spanned end uses when representing competition with other measures. Valid options include "in_adopt_and_report" (apply to both adoption competition and reported results) or "in_adopt_only" (apply to adoption competition only).
+
+``--no_lnkd_op_costs`` counts operating costs for only the anchor end use (rather than all spanned end uses) when representing competition with other measures for measures that span heating or cooling and other end uses. (Note that by convention, linked operating costs are always included in reported results to avoid confusion vs. historical aggregations of operating costs.)
+
+Electrical infrastructure upgrade costs
+***************************************
+``--elec_upgrade_costs`` determines how to assign electrical infrastructure upgrade costs (e.g., panel or service upgrades) for existing residential buildings under measures that switch to electricity or switch technology. Valid options include "shares" (default, assign costs using state-level panel-upgrade shares when ``--alt_regions State`` is set; for EMM or AIA regions, no shares are loaded and full panel costs apply as with "all"), "all" (assign full upgrade costs to all qualifying existing residential homes, assuming none can avoid or reduce a triggered panel upgrade), or "ignore" (do not assign upgrade costs).
+
+Sub-federal policies
+********************
+The following options enable state and local policy drivers in ECM preparation (configured under the ``sub_fed_policy`` key in YAML files). These policy drivers only take effect when ``--alt_regions State`` is set; for EMM (the default) and AIA regions, the policy data are not loaded and these options have no effect:
+
+``--low_volume_rate`` reduces volumetric electric rates, potentially with a concurrent increase in fixed charges. Valid options include "reference" (currently enacted rates of this type), "optimistic", or "aggressive". Omitting this option (or setting it to ``null``) removes this driver.
+
+``--state_appl_regs`` applies state or local emissions-related regulations that remove certain appliance choices from the market. Valid options include "reference", "optimistic", or "aggressive". Omitting this option (or setting it to ``null``) removes this driver.
+
+``--bps`` applies state or local Building Performance Standards (BPS) to existing buildings, including energy use index targets and/or on-site emissions reduction requirements. Valid options include "reference", "optimistic", or "aggressive". Omitting this option (or setting it to ``null``) removes this driver.
+
+``--bps_comply_res`` sets the residential compliance fraction (default ``1``) to assume for BPS scenario implementation.
+
+``--bps_comply_com`` sets the commercial compliance fraction (default ``1``) to assume for BPS scenario implementation.
+
+``--codes`` applies state or local new building codes with additional energy index improvements over model codes and/or on-site emissions reduction requirements or incentives. Valid options include "reference", "optimistic", or "aggressive". Omitting this option (or setting it to ``null``) removes this driver.
+
+``--code_comply_res`` sets the residential compliance fraction (default ``1``) to assume for new building code scenario implementation.
+
+``--code_comply_com`` sets the commercial compliance fraction (default ``1``) to assume for new building code scenario implementation.
+
+.. note::
+   Enabling ``--bps`` or ``--codes`` requires detailed regional and building breakouts (``"regions"`` plus either ``"buildings"`` or ``"codes/bps"`` in ``--detail_brkout``) and fuel splits (``--split_fuel``). If these are not set, Scout will automatically enable them while warning the user.
+
+Federal and state incentives
+****************************
+``--incentive_levels`` sets the level of federal and state incentives (e.g., tax credits, rebates) for measure adoption. Valid options include "aeo" (default, reverts to incentive levels in the AEO Reference Case forecast), "reference", "optimistic", "aggressive", or "aggressive state". Note that non-"aeo" incentive scenarios only take effect with ``--alt_regions State``; for EMM and AIA regions, sub-federal/scenario incentive data are not loaded and this option has no effect.
+
+``--incentive_restrictions`` applies restrictions to the evaluation of incentives. Valid options include "all" (removes all incentives, including those in the reference case), "no ira", "no electric", "no fossil", "no federal", "no sub-federal", "no federal electric", "no federal fossil", "no sub-federal electric", or "no sub-fed fossil". Omitting this option (or setting it to ``null``) imposes no additional restrictions.
+
+High data center load growth baseline
+*************************************
+``--high_data_ctr`` selects the EIA AEO High Electricity Demand side case forecast as the baseline instead of the Reference Case, reflecting higher commercial data center load growth.
+
 Alternative emissions intensities
 *********************************
-``--alt_ref_carb`` sets the baseline electricity emissions intensities to be consistent with the `Standard Scenarios Mid Case`_ (rather than AEO).
+``--alt_ref_carb`` sets an alternate reference grid scenario for baseline electricity emissions intensities (rather than AEO). Valid options include "MidCase" (the `Standard Scenarios Mid Case`_) or "DECARB-bau" (the ReEDS DECARB business-as-usual scenario).
 
 .. _tsv-metrics-opt:
 
@@ -1705,15 +1752,15 @@ See :ref:`data-peak-periods` for how peak days and peak and low demand hours are
 
 ``--tsv_power_agg`` defines how metrics are aggregated when ``--tsv_type``  is set to "power". This argument will specify a maximum or average across the hours specified in ``--tsv_daily_hr_restrict``. Valid options include "peak" or "average".
 
-``--tsv_average_days`` defines the day type to average over. Valid options include "all", "weekdays", or "weekends". This argument is only applicable if ``--tsv_type`` is "energy" or ``tsv_power_agg`` is "average".
+``--tsv_average_days`` defines the day type to average over. Valid options include "all", "weekdays", or "weekends". This argument is only applicable if ``--tsv_type`` is "energy" or ``--tsv_power_agg`` is "average".
 
 .. _EMM regions: https://www.eia.gov/outlooks/aeo/pdf/f2.pdf
 
 .. note::
-   When the ``--tsv_metrics`` option is used, all data prepared for the ECM and written out to |html-filepath| ./generated/ecm_competition_data |html-fp-end| and |html-filepath| ./generated/ecm_prep.json |html-fp-end| will reflect the specific time slice of interest, rather than the default annual outcomes.
+   When TSV metric options (``--tsv_type`` and ``--tsv_daily_hr_restrict``) are used, all data prepared for the ECM and written out to |html-filepath| ./generated/ecm_competition_data |html-fp-end| and |html-filepath| ./generated/ecm_prep.json |html-fp-end| will reflect the specific time slice of interest, rather than the default annual outcomes.
 
 .. note::
-   TSV metrics are supported for EMM and state regions. When using the ``--tsv_metrics`` option, select one of these as the regional breakout when running |html-filepath| ecm_prep.py\ |html-fp-end|. If regions are set to anything else, the code will set them to EMM automatically while warning the user.
+   TSV metric evaluation is supported for EMM and State regional breakouts; if AIA regions are selected when running |html-filepath| ecm_prep.py |html-fp-end| with TSV options, the code will automatically switch to EMM regions while warning the user.
 
 .. _sect-shapes-opt:
 
@@ -1755,7 +1802,16 @@ Suppress output of ECM-captured energy use
 Update fields across all ECMs
 *****************************
 
-``--ecm_field_updates`` updates fields of all ECMs selected for preparation or included in packages to be prepared. ECM fields are updated using key-value argument inputs. Any number of ECM fields can be updated with additional keys. Keys should correspond to ECM definition fields.
+``--ecm_field_updates`` updates fields of all ECMs selected for preparation or included in packages to be prepared. ECM fields are updated using key-value pairs (passed as a JSON object string on the command line, or as a YAML mapping in a configuration file). Any number of ECM fields can be updated with additional keys; keys should correspond to ECM definition fields.
+
+Stock and capital investment reporting
+**************************************
+
+The following options (grouped under ``report_stk`` in YAML configuration files) enable reporting of baseline and measure stock counts and capital costs in |html-filepath| ./results/ecm_results.json\ |html-fp-end|:
+
+``--num_units`` reports the number of baseline and measure stock units, including summaries across segments and full breakouts.
+
+``--cap_invest`` reports baseline and measure unit capital costs, including summaries across segments and full breakouts.
 
 Verbose mode
 ************
@@ -1902,32 +1958,61 @@ Users may include additional options alongside the |html-filepath| run.py |html-
 
 **Windows** ::
 
-   python run.py <additional option> <additional option 2> ... <additional option N>
+   python scout\run.py <additional option 1> <additional option 2> ... <additional option N>
 
 **Mac** ::
 
-   python3 run.py <additional option> <additional option 2> ... <additional option N>
+   python3 scout/run.py <additional option 1> <additional option 2> ... <additional option N>
 
 The additional run options are described further here.
 
+Configuration file
+******************
+``--yaml`` (or ``-y``) specifies the filepath to a yaml configuration file, as described in :ref:`Tutorial 2 <tuts-2>`. Additional arguments passed via the command line will take precedence over those defined in the yaml file.
+
 Results directory
 *****************
-``--results_directory`` specifies the directory in which to output results, which includes both raw results and figures. If no directory is provided, results will be outputted to the |html-filepath| ./results |html-fp-end| folder by default.
-
-Stock/stock cost totals
-***********************
-``--report_stk`` reports annual totals for the baseline stock that each ECM could possibly replace, as well as the annual number of those baseline stock units that the ECM has captured after accounting for competition with other ECMs in the analysis. This run option also reports the total and incremental capital cost of all stock units captured by the ECM. Applicable baseline and ECM stock totals are reported by year in in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Baseline Stock ([units])`` and ``Measure Stock ([units])`` keys, respectively, where ``units`` differ by technology type. Total and incremental ECM stock costs are reported by year in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Total Measure Stock Cost ($)`` and ``Incremental Measure Stock Cost ($)`` keys, respectively.
-
+``--results_directory`` specifies the directory in which to output results, which includes both raw results and figures. The path can be absolute or relative to the configuration file or current working directory. If no directory is provided, results will be written to the |html-filepath| ./results |html-fp-end| folder by default.
 
 Market penetration fractions
 ****************************
 
 ``--mkt_fracs`` reports annual market penetration percentages (relative to the total baseline stock an ECM could possibly replace). ECM market penetration data are reported by year in |html-filepath| ./results/ecm_results.json\ |html-fp-end| under the ``Stock Penetration (%)`` key.
 
-Condensed results data
+Custom reporting years
 **********************
 
-``--trim_results`` limits the results reported in |html-filepath| ./results/ecm_results.json\ |html-fp-end| to the avoided energy (``Energy Savings (MMBtu)``), avoided emissions (``Avoided CO₂ Emissions (MMTons)``), and avoided energy cost (``Energy Cost Savings (USD)``) metrics. When this option is selected, the user will also be prompted to optionally select a subset of the full modeling year range to use in reporting results.
+``--report_custom_yrs`` accepts a custom list of integer years to use for reporting results. When omitted or left blank, all years in the modeling time horizon are reported. Note that using this option skips plot generation.
+
+Trimmed results variables
+*************************
+
+``--trim_vars`` limits the results reported in |html-filepath| ./results/ecm_results.json |html-fp-end| to a reduced set of essential variables. Note that using this option skips plot generation.
+
+Competition adjustment fractions
+********************************
+
+``--report_cfs`` writes competition adjustment fractions (``competed / uncompeted`` ratios) to |html-filepath| ./results/comp_fracs.json |html-fp-end| (within the configured ``--results_directory``). For energy, |CO2| emissions, and energy cost, fractions are reported by ECM, metric, result case (``baseline``, ``efficient``, ``savings``), region, and year—following the run's regional resolution (``--alt_regions`` and whether ``"regions"`` or ``"all"`` is included in ``--detail_brkout``), while summing across building types, end uses, and fuel types. For measure stock, fractions are reported at the national total level by ECM and year. Note that |html-filepath| comp_fracs.json |html-fp-end| is not separated by adoption scenario: when both adoption scenarios are run (the default), the second scenario's fractions overwrite the first's. Use ``--adopt_scn_restrict`` in ``ecm_prep.py`` to restrict the run to a single adoption scenario when exporting competition fractions.
+
+Suppress measure competition
+****************************
+
+``--no_comp`` suppresses competition among overlapping ECMs during the analysis run.
+
+High-resolution measure competition
+***********************************
+
+``--high_res_comp`` resolves competition cost data to each market microsegment, rather than averaging cost data across all applicable markets.
+
+Electric conversion fractions
+*****************************
+
+``--write_elec_conv_fracs`` writes out rates of fuel or technology switching to electric equipment by adding a scenario entry to |html-filepath| ./scout/supporting_data/convert_data/hp_convert_rates.json |html-fp-end| (the tracked file read by ``--exog_hp_rate_scenario``; it does not write to ``results/``). The new scenario is named ``bss-<yaml name>`` based on the YAML configuration file passed to ``ecm_prep.py`` (requiring ``ecm_prep.py`` to have been run with ``--yaml``) and overwrites any existing scenario with the same name. Rates are derived from Max adoption potential results only, and nothing is written if ``--exog_hp_rate_scenario`` was set during preparation. To use the newly written scenario with ``--exog_hp_rate_scenario``, its name must first be added to |html-filepath| ./scout/supporting_data/config_schema.yml\ |html-fp-end|.
+
+Lowest first-cost technology choice
+***********************************
+
+``--first_cost_choice`` assumes consumers always select the technology with the lowest first cost from among competing options. First cost is the unit upfront cost in residential cases and in commercial cases when ``--high_res_comp`` is enabled; for commercial cases without ``--high_res_comp``, it is approximated by the stock cost under the highest hurdle rate (rate 1), which effectively resolves to the unit upfront cost but may differ somewhat from that cost.
 
 Verbose mode
 ************
@@ -2081,20 +2166,20 @@ In each results tab, rows 2-22 include results summed across the entire ECM port
 .. [#] When ECMs are competed against each other, demand-side heating and cooling ECMs that improve the performance of the building envelope reduce the energy required to meet heating and cooling needs (supply-side energy), and that reduction in energy requirements for heating and cooling is reflected in a reduced baseline for supply-side heating and cooling ECMs. At the same time, supply-side heating and cooling ECMs that are more efficient reduce the energy used to provide heating and cooling services, thus reducing the baseline energy for demand-side ECMs. The description of :ref:`ECM competition <ecm-competition>` in Step 3 of the analysis approach section includes further details regarding supply-side and demand-side heating and cooling energy use balancing.
 
 .. _this plot: https://drive.google.com/file/d/1PNp47uEneuhREx3-AIwPXufXDNpkrZCp/view?usp=sharing
-.. _NREL Cambium scenarios: https://scenarioviewer.nrel.gov
+.. _NLR Cambium scenarios: https://scenarioviewer.nlr.gov
 .. _Scout DECARB scenarios: https://zenodo.org/records/10653885
 .. _EIA Annual Energy Outlook Low Oil and Gas Supply Side Case: https://www.eia.gov/outlooks/aeo/assumptions/case_descriptions.php
 .. _EIA Annual Energy Outlook Low Zero-carbon Technology Cost: https://www.eia.gov/outlooks/aeo/assumptions/case_descriptions.php 
-.. _NREL Cambium Low Renewable Energy Cost Scenario: https://cambium.nrel.gov/?project=579698fe-5a38-4d7c-8611-d0c5969b2e54&mode=view&layout=Default%20Layout
+.. _NLR Cambium Low Renewable Energy Cost Scenario: https://cambium.nlr.gov
 .. _IECC climate regions: https://codes.iccsafe.org/content/IECC2021P1/chapter-3-ce-general-requirements
 .. _AIA: https://www.eia.gov/consumption/residential/reports/images/climatezone-lg.jpg
 .. _AEO Reference Case: https://www.eia.gov/outlooks/aeo/tables_ref.php
 .. _Significant New Alternatives Policy (SNAP): https://www.epa.gov/snap
 .. _AEO Low Oil and Gas Supply: https://www.eia.gov/outlooks/aeo/assumptions/case_descriptions.php
 .. _EIA Reference Case technology documentation: https://www.eia.gov/analysis/studies/buildings/equipcosts/
-.. _E3HP Initiative: https://www.energy.gov/eere/buildings/energy-emissions-and-equity-e3-initiative
+.. _Buildings Sector Scenarios: https://doi.org/10.1038/s41597-026-07616-2
 .. _CBECS 2012: https://www.eia.gov/consumption/commercial/data/2012/bc/cfm/b1.php
 .. _AHS 2019: https://www.census.gov/programs-surveys/ahs/data/interactive/ahstablecreator.html?s_areas=00000&s_year=2019&s_tablename=TABLE16&s_bygroup1=4&s_bygroup2=1&s_filtergroup1=1&s_filtergroup2=1
 .. _2019 EPA AVERT regions: https://www.epa.gov/sites/default/files/2019-05/documents/avert_emission_factors_05-30-19_508.pdf
 .. _U.S. Census Divisions: https://www2.census.gov/geo/pdfs/maps-data/maps/reference/us_regdiv.pdf
-.. _sample configuration file: https://github.com/trynthink/scout/tree/master/inputs/config_default.yml
+.. _sample configuration file: https://github.com/scout-bto/scout/tree/master/inputs/config_default.yml
