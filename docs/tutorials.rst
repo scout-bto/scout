@@ -145,8 +145,8 @@ For this example, LED troffers are likely to replace linear fluorescent bulbs, t
     "technology": ["T5 F28", "T8 F28 High-efficiency/High-Output", "T8 F32 Commodity", "T8 F59 High Efficiency", "T8 F59 Typical Efficiency", "T8 F96 High Output"],
     ...}
 
-.. __: https://github.com/trynthink/scout/blob/master/1999%20Residential%20heating%20and%20cooling%20loads%20component%20analysis.pdf
-.. __: https://github.com/trynthink/scout/blob/master/1999%20Commercial%20heating%20and%20cooling%20loads%20component%20analysis.pdf
+.. __: https://github.com/scout-bto/scout/blob/master/scout/supporting_data/thermal_loads_data/1999%20Residential%20heating%20and%20cooling%20loads%20component%20analysis.pdf
+.. __: https://github.com/scout-bto/scout/blob/master/scout/supporting_data/thermal_loads_data/1999%20Commercial%20heating%20and%20cooling%20loads%20component%20analysis.pdf
 .. _AEO: https://www.eia.gov/analysis/studies/buildings/equipcosts/pdf/full.pdf
 
 
@@ -579,7 +579,7 @@ In the second case, the custom savings shape represents hourly load impacts for 
 In this example, the supporting CSV file path is |html-filepath| ./ecm_definitions/energyplus_data/savings_shapes/sample_8760.csv. |html-fp-end| The CSV file must include the following data (by column name):
 
 * *Hour of Year*. Hour of the simulated year, spanning 1 to 8760. The simulated year must match the `reference year`_ in terms of starting day of the week (Sunday) and total number of days (365).
-* *Climate Zone*. Applicable `ASHRAE 90.1-2016 climate zone`_ (see Table 2); currently, only the 14 contiguous U.S. climate zones (2A through 7) are supported.
+* *Climate Zone*. Applicable ASHRAE 90.1-2016 climate zone; currently, only the 14 contiguous U.S. climate zones (2A through 7) are supported.
 * *Net Load Version*. This column indicates the one or two representative `EIA Electricity Market Module (EMM)`_ net utility system load `profiles`_ for the given climate zone that determine energy flexibility measure characteristics (e.g., targeted shed/shift periods) for that climate zone; this distinction is only relevant to flexibility measures. :numref:`tsv-nl-tab` summarizes default periods of net peak and low system demand under the `AEO Low Oil and Gas Supply` side case for each ASHRAE climate zone in the summer (S) and winter (W); the "Version" column of :numref:`tsv-nl-tab` indicates cases where two system load profiles are used to define these peak/low demand periods for a given climate zone.
 
 .. _tsv-nl-tab:
@@ -709,7 +709,6 @@ A commercial load shedding and shifting ECM is :ref:`available for download <ecm
 .. _2019 EIA Electricity Market Module (EMM) regions: https://www.eia.gov/outlooks/aeo/pdf/f2.pdf
 .. _Standard Scenarios Mid Case: https://www.osti.gov/biblio/2222382
 .. _reference year: https://asd.gsfc.nasa.gov/Craig.Markwardt/doy2006.html
-.. _ASHRAE 90.1-2016 climate zone: https://www.ashrae.org/File%20Library/Conferences/Specialty%20Conferences/2018%20Building%20Performance%20Analysis%20Conference%20and%20SimBuild/Papers/C008.pdf
 .. _EIA Electricity Market Module (EMM): https://www.eia.gov/outlooks/aeo/nems/documentation/archive/pdf/m068(2018).pdf
 .. _ResStock: https://resstock.readthedocs.io/en/latest/
 .. _DOE Commercial Prototypes: https://www.energycodes.gov/prototype-building-models#Commercial
@@ -1548,7 +1547,7 @@ Restricted adoption scenarios
 
 Detailed results breakouts
 **************************
-``--detail_brkout`` reports regional, building type, and/or fuel type breakouts of results at higher resolution. Valid options include one or more of "regions", "buildings", "codes/bps", "fuel types", and "all". The "codes/bps" option sets the minimum building type/vintage breakouts needed to assess building codes and performance standards. The "all" option selects all three breakout categories ("regions", "buildings", and "fuel types"). If "regions" is included, ``--alt_regions`` must be set to "EMM" or "State". If "fuel types" is included, ``--split_fuel`` must also be enabled.
+``--detail_brkout`` reports regional, building type, and/or fuel type breakouts of results at higher resolution. Valid options include one or more of "regions", "buildings", "codes/bps", "fuel types", and "all". The "codes/bps" option sets the minimum building type/vintage breakouts needed to assess building codes and performance standards, and cannot be combined with "buildings" (combining them falls back to the default breakouts without a warning). The "all" option selects all three breakout categories ("regions", "buildings", and "fuel types"). If "regions" is included, ``--alt_regions`` must be set to "EMM" or "State". If "fuel types" is included, ``--split_fuel`` must also be enabled.
 
 .. note::
    Default regional breakouts depend on the :ref:`region selection <ecm-baseline_climate-zone>` for the current run. An :ref:`AIA <cz-reg>` region selection does not have a more detailed breakout option. An :ref:`EMM <emm-reg>` region selection defaults to reporting breakouts for a higher-level aggregation of those 25 regions into 11 broader regions that are similar to the `2019 EPA AVERT regions`_ but separate the Great Basin from the Northwest region; the detailed breakout option resolves results by all 25 EMM regions. Finally, a :ref:`U.S. state <state-reg>` region selection defaults to reporting breakouts by the 9 `U.S. Census Divisions`_; the detailed breakout option resolves results by all contiguous U.S. states plus the District of Columbia.
@@ -1693,11 +1692,11 @@ Linked end-use cost handling
 
 Electrical infrastructure upgrade costs
 ***************************************
-``--elec_upgrade_costs`` determines how to assign electrical infrastructure upgrade costs (e.g., panel or service upgrades) for electrification measures. Valid options include "shares" (default, assign costs to the expected share of buildings requiring upgrades), "all" (assign upgrade costs to all buildings), or "ignore" (do not assign upgrade costs).
+``--elec_upgrade_costs`` determines how to assign electrical infrastructure upgrade costs (e.g., panel or service upgrades) for existing residential buildings under measures that switch to electricity or switch technology. Valid options include "shares" (default, assign costs using state-level panel-upgrade shares when ``--alt_regions State`` is set; for EMM or AIA regions, no shares are loaded and full panel costs apply as with "all"), "all" (assign full upgrade costs to all qualifying existing residential homes, assuming none can avoid or reduce a triggered panel upgrade), or "ignore" (do not assign upgrade costs).
 
 Sub-federal policies
 ********************
-The following options enable state and local policy drivers in ECM preparation (configured under the ``sub_fed_policy`` key in YAML files):
+The following options enable state and local policy drivers in ECM preparation (configured under the ``sub_fed_policy`` key in YAML files). These policy drivers only take effect when ``--alt_regions State`` is set; for EMM (the default) and AIA regions, the policy data are not loaded and these options have no effect:
 
 ``--low_volume_rate`` reduces volumetric electric rates, potentially with a concurrent increase in fixed charges. Valid options include "reference" (currently enacted rates of this type), "optimistic", or "aggressive". Omitting this option (or setting it to ``null``) removes this driver.
 
@@ -1720,9 +1719,13 @@ The following options enable state and local policy drivers in ECM preparation (
 
 Federal and state incentives
 ****************************
-``--incentive_levels`` sets the level of federal and state incentives (e.g., tax credits, rebates) for measure adoption. Valid options include "aeo" (default, reverts to incentive levels in the AEO Reference Case forecast), "reference", "optimistic", "aggressive", or "aggressive state".
+``--incentive_levels`` sets the level of federal and state incentives (e.g., tax credits, rebates) for measure adoption. Valid options include "aeo" (default, reverts to incentive levels in the AEO Reference Case forecast), "reference", "optimistic", "aggressive", or "aggressive state". Note that non-"aeo" incentive scenarios only take effect with ``--alt_regions State``; for EMM and AIA regions, sub-federal/scenario incentive data are not loaded and this option has no effect.
 
 ``--incentive_restrictions`` applies restrictions to the evaluation of incentives. Valid options include "all" (removes all incentives, including those in the reference case), "no ira", "no electric", "no fossil", "no federal", "no sub-federal", "no federal electric", "no federal fossil", "no sub-federal electric", or "no sub-fed fossil". Omitting this option (or setting it to ``null``) imposes no additional restrictions.
+
+High data center load growth baseline
+*************************************
+``--high_data_ctr`` selects the EIA AEO High Electricity Demand side case forecast as the baseline instead of the Reference Case, reflecting higher commercial data center load growth.
 
 Alternative emissions intensities
 *********************************
@@ -1979,17 +1982,17 @@ Market penetration fractions
 Custom reporting years
 **********************
 
-``--report_custom_yrs`` accepts a custom list of integer years to use for reporting results. When omitted or left blank, all years in the modeling time horizon are reported.
+``--report_custom_yrs`` accepts a custom list of integer years to use for reporting results. When omitted or left blank, all years in the modeling time horizon are reported. Note that using this option skips plot generation.
 
 Trimmed results variables
 *************************
 
-``--trim_vars`` limits the results reported in |html-filepath| ./results/ecm_results.json |html-fp-end| to a reduced set of essential variables.
+``--trim_vars`` limits the results reported in |html-filepath| ./results/ecm_results.json |html-fp-end| to a reduced set of essential variables. Note that using this option skips plot generation.
 
 Competition adjustment fractions
 ********************************
 
-``--report_cfs`` writes competition adjustment fractions (``competed / uncompeted`` ratios) to |html-filepath| ./results/comp_fracs.json |html-fp-end| (within the configured ``--results_directory``). For energy, |CO2| emissions, and energy cost, fractions are reported by ECM, metric, result case (``baseline``, ``efficient``, ``savings``), region, and year—following the run's regional resolution (``--alt_regions`` and whether ``"regions"`` or ``"all"`` is included in ``--detail_brkout``), while summing across building types, end uses, and fuel types. For measure stock, fractions are reported at the national total level by ECM and year.
+``--report_cfs`` writes competition adjustment fractions (``competed / uncompeted`` ratios) to |html-filepath| ./results/comp_fracs.json |html-fp-end| (within the configured ``--results_directory``). For energy, |CO2| emissions, and energy cost, fractions are reported by ECM, metric, result case (``baseline``, ``efficient``, ``savings``), region, and year—following the run's regional resolution (``--alt_regions`` and whether ``"regions"`` or ``"all"`` is included in ``--detail_brkout``), while summing across building types, end uses, and fuel types. For measure stock, fractions are reported at the national total level by ECM and year. Note that |html-filepath| comp_fracs.json |html-fp-end| is not separated by adoption scenario: when both adoption scenarios are run (the default), the second scenario's fractions overwrite the first's. Use ``--adopt_scn_restrict`` in ``ecm_prep.py`` to restrict the run to a single adoption scenario when exporting competition fractions.
 
 Suppress measure competition
 ****************************
@@ -2004,7 +2007,7 @@ High-resolution measure competition
 Electric conversion fractions
 *****************************
 
-``--write_elec_conv_fracs`` writes out rates of fuel or technology switching to electric equipment.
+``--write_elec_conv_fracs`` writes out rates of fuel or technology switching to electric equipment by adding a scenario entry to |html-filepath| ./scout/supporting_data/convert_data/hp_convert_rates.json |html-fp-end| (the tracked file read by ``--exog_hp_rate_scenario``; it does not write to ``results/``). The new scenario is named ``bss-<yaml name>`` based on the YAML configuration file passed to ``ecm_prep.py`` (requiring ``ecm_prep.py`` to have been run with ``--yaml``) and overwrites any existing scenario with the same name. Rates are derived from Max adoption potential results only, and nothing is written if ``--exog_hp_rate_scenario`` was set during preparation. To use the newly written scenario with ``--exog_hp_rate_scenario``, its name must first be added to |html-filepath| ./scout/supporting_data/config_schema.yml\ |html-fp-end|.
 
 Lowest first-cost technology choice
 ***********************************

@@ -27,11 +27,11 @@ The first step is to clone Scout from GitHub. Choose the appropriate command bas
 
 On Mac/Linux::
 
-   git clone --branch $(git ls-remote --tags --sort=v:refname https://github.com/scout-bto/scout.git | tail -n1 | sed 's/.*\///;s/\^{}//') https://github.com/scout-bto/scout.git
+   git clone --branch $(git ls-remote --tags --refs --sort=v:refname https://github.com/scout-bto/scout.git | tail -n1 | sed 's/.*\///') https://github.com/scout-bto/scout.git
 
 On Windows (PowerShell)::
 
-   $tag = ((git ls-remote --tags --sort=v:refname https://github.com/scout-bto/scout.git)[-1] -split '/')[-1] -replace '\^\{\}$', ''; git clone --branch $tag https://github.com/scout-bto/scout.git
+   $tag = ((git ls-remote --tags --refs --sort=v:refname https://github.com/scout-bto/scout.git)[-1] -split '/')[-1]; git clone --branch $tag https://github.com/scout-bto/scout.git
 
 Or simply clone with the current latest tag (v1.2.3)::
 
