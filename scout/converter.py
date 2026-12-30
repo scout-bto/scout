@@ -60,6 +60,7 @@ import requests
 import os
 import sys
 import atexit
+import copy
 import logging
 import numpy as np
 import json
@@ -298,7 +299,8 @@ class ValidQueries(object):
             '2023': ['ref2023', 'lowogs', 'lowZTC', 'highogs', 'highZTC',
                      'lowmaclowZTC', 'highmachighZTC'],
             '2025': ['ref2025', 'lowogs', 'lowZTC', 'highogs', 'highZTC'],
-            '2026': ['cb2026', 'lowogs', 'lowZTC', 'highogs', 'highZTC']}
+            '2026': ['cb2026', 'lowogs', 'lowZTC', 'highogs', 'highZTC',
+                     'higheldmd']}
         self.regions_dict = OrderedDict({'WECCB': 'BASN',
                                          'WECCCAN': 'CANO',
                                          'WECCCAS': 'CASO',
@@ -759,7 +761,7 @@ def updater(conv, api_key, aeo_yr, scen_elec, scen_gas, web):
 
     # Get data via EIA API. Account for cases where user has specified two separate
     # scenarios to use in representing fossil vs. electric projections.
-    dq_foss, dq_elec = [EIAQueries(aeo_yr, x) for x in [scen_elec, scen_gas]]
+    dq_foss, dq_elec = [EIAQueries(aeo_yr, x) for x in [scen_gas, scen_elec]]
 
     z_foss, yrs_foss = \
         data_getter(api_key, dq_foss.data_names, dq_foss.query, dq_foss.data_table_ids)
@@ -1334,23 +1336,26 @@ def updater_state(conv_emm, aeo_min, conv_gas, state_baseline_file=None,
                                  yr in state_gas_price_com.keys()} for
                                 state in state_baselines.index}
 
+    # Deep-copy conv_emm so updating state factors does not mutate EMM data in place
+    conv_state = copy.deepcopy(conv_emm)
+
     # Update data fields to store state factors
-    conv_emm['CO2 intensity of electricity']['data'] = state_co2_proj
-    conv_emm['CO2 intensity of electricity']['source'] = (
+    conv_state['CO2 intensity of electricity']['data'] = state_co2_proj
+    conv_state['CO2 intensity of electricity']['source'] = (
         'Base year (' + anchor_yr + ') data from EIA State Electricity Data website, '
         'projected to 2050 using sales-weighted average AEO trends in '
         'CO2 intensity for EMM regions that comprise a given state.')
-    conv_emm['End-use electricity price']['data']['residential'] = \
+    conv_state['End-use electricity price']['data']['residential'] = \
         state_elec_price_res_proj
-    conv_emm['End-use electricity price']['data']['commercial'] = \
+    conv_state['End-use electricity price']['data']['commercial'] = \
         state_elec_price_com_proj
-    conv_emm['End-use electricity price']['units'] = (str(anchor_yr) + "$/kWh site")
-    conv_emm['End-use electricity price']['source'] = (
+    conv_state['End-use electricity price']['units'] = (str(anchor_yr) + "$/kWh site")
+    conv_state['End-use electricity price']['source'] = (
         'Base (' + anchor_yr + ') data from EIA State Electricity Data website, '
         'projected to 2050 using sales-weighted average AEO trends in '
         'residential and commercial electricity prices for EMM regions '
         'that comprise a given state.')
-    conv_emm['End-use gas price'] = {
+    conv_state['End-use gas price'] = {
         "data": {
             "residential": state_gas_price_res_proj,
             "commercial": state_gas_price_com_proj},
@@ -1360,7 +1365,7 @@ def updater_state(conv_emm, aeo_min, conv_gas, state_baseline_file=None,
             'residential and commercial gas prices.'),
         "units": (anchor_yr + "$/MMBtu site")}
 
-    return conv_emm
+    return conv_state
 
 
 def aeo_min_extract():
