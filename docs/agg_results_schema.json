@@ -1,0 +1,223 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://scout.energy.gov/schemas/results-agg/v1.0.0",
+  "version": "1.0.0",
+  "title": "Scout Aggregate Results",
+  "description": "Schema for ./results/agg_results.json, the portfolio-level results and run settings written by run.py.",
+  "notes": [
+    "'All ECMs' holds the markets and savings summed across all of the ECMs in the run,",
+    "after ECM competition; the metrics have the same meanings as in ecm_results_schema.json.",
+    "Results for the codes/BPS measures, if any, are included in the sums.",
+    "There is no breakout by category, no financial metrics, and no stock totals here;",
+    "see ecm_results.json for those."
+  ],
+  "type": "object",
+  "required": ["All ECMs", "Energy Output Type", "Output Resolution"],
+  "additionalProperties": false,
+  "properties": {
+    "All ECMs": {
+      "description": "Results summed across all of the ECMs in the run, after ECM competition.",
+      "type": "object",
+      "required": ["Markets and Savings (Overall)"],
+      "additionalProperties": false,
+      "properties": {
+        "Markets and Savings (Overall)": {
+          "description": "Annual markets and savings summed across all ECMs, by adoption scenario.",
+          "type": "object",
+          "propertyNames": {"enum": ["Technical potential", "Max adoption potential"]},
+          "additionalProperties": {"$ref": "#/definitions/metrics"}
+        }
+      }
+    },
+    "Energy Output Type": {
+      "description": "What the energy values in both results files represent: [energy basis, hours, output type, calculation, season]. The last four are 'NA' unless the run uses tsv_metrics.",
+      "type": "array",
+      "items": [
+        {
+          "description": "Energy basis: 'site' (site_energy), 'fossil_equivalent' (source energy, fossil fuel equivalent site-source conversion; the default), or 'captured' (source energy, captured energy site-source conversion).",
+          "enum": ["site", "fossil_equivalent", "captured"]
+        },
+        {
+          "description": "tsv_metrics hours: 'All' (all hours), 'Pk.' (peak hours), or 'Low' (low demand hours).",
+          "enum": ["NA", "All", "Pk.", "Low"]
+        },
+        {
+          "description": "tsv_metrics output type: 'Prd.' (energy over the period) or 'Hr.' (power).",
+          "enum": ["NA", "Prd.", "Hr."]
+        },
+        {
+          "description": "tsv_metrics calculation: 'Sum.' (summed energy), 'Max.' (peak power), or 'Avg.' (average).",
+          "enum": ["NA", "Sum.", "Max.", "Avg."]
+        },
+        {
+          "description": "tsv_metrics season: '(S)' summer, '(W)' winter, or '(I)' intermediate.",
+          "enum": ["NA", "(S)", "(W)", "(I)"]
+        }
+      ],
+      "minItems": 5,
+      "maxItems": 5
+    },
+    "Output Resolution": {
+      "description": "Breakout used in 'Markets and Savings (by Category)' in ecm_results.json.",
+      "notes": [
+        "Set by the ecm_prep detail_brkout and split_fuel options.",
+        "'basic': region groups, residential/commercial building classes, and end uses.",
+        "Each tag after 'detail' adds detail:",
+        "'reg' (individual regions instead of groups),",
+        "'bldg' (individual building types),",
+        "'fuel' (individual fuel types),",
+        "'codesbps' (the building classes used to apply codes and BPS).",
+        "'detail' alone means regions, buildings, and fuel types.",
+        "A 'fuel' tag does not guarantee a fuel level, which requires split_fuel."
+      ],
+      "enum": [
+        "basic",
+        "detail",
+        "detail_reg",
+        "detail_bldg",
+        "detail_fuel",
+        "detail_reg_bldg",
+        "detail_reg_fuel",
+        "detail_bldg_fuel",
+        "detail_reg_fuel_codesbps",
+        "detail_codesbps",
+        "detail_reg_codesbps",
+        "detail_codesbps_fuel"
+      ]
+    }
+  },
+  "definitions": {
+    "yearSeries": {
+      "description": "Annual values keyed by year.",
+      "type": "object",
+      "propertyNames": {"pattern": "^[0-9]{4}$"},
+      "additionalProperties": {"type": ["number", "null"]}
+    },
+    "metrics": {
+      "description": "Annual metrics summed across all ECMs, keyed by metric name. The keys up to 'Efficient Energy Use, Measure (MMBtu)' are always written, even with trim_vars.",
+      "type": "object",
+      "required": [
+        "Baseline Energy Use (MMBtu)",
+        "Efficient Energy Use (MMBtu)",
+        "Baseline CO₂ Emissions (MMTons)",
+        "Efficient CO₂ Emissions (MMTons)",
+        "Baseline Energy Cost (USD)",
+        "Efficient Energy Cost (USD)",
+        "Baseline CO₂ Cost (USD)",
+        "Efficient CO₂ Cost (USD)",
+        "Energy Savings (MMBtu)",
+        "Avoided CO₂ Emissions (MMTons)",
+        "Energy Cost Savings (USD)",
+        "CO₂ Cost Savings (USD)",
+        "Efficient Energy Use, Measure (MMBtu)"
+      ],
+      "properties": {
+        "Baseline Energy Use (MMBtu)": {
+          "description": "Baseline energy use of the ECMs' applicable markets.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Use (MMBtu)": {
+          "description": "Energy use of those markets with the ECMs applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline CO₂ Emissions (MMTons)": {
+          "description": "Baseline CO₂ emissions, in million metric tons.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient CO₂ Emissions (MMTons)": {
+          "description": "CO₂ emissions with the ECMs applied, in million metric tons.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline Energy Cost (USD)": {
+          "description": "Baseline energy cost.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Cost (USD)": {
+          "description": "Energy cost with the ECMs applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline CO₂ Cost (USD)": {
+          "description": "Baseline cost of CO₂ emissions.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient CO₂ Cost (USD)": {
+          "description": "Cost of CO₂ emissions with the ECMs applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Energy Savings (MMBtu)": {
+          "description": "Baseline minus efficient energy use.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Avoided CO₂ Emissions (MMTons)": {
+          "description": "Baseline minus efficient CO₂ emissions.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Energy Cost Savings (USD)": {
+          "description": "Baseline minus efficient energy cost.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "CO₂ Cost Savings (USD)": {
+          "description": "Baseline minus efficient CO₂ cost.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Use, Measure (MMBtu)": {
+          "description": "Part of 'Efficient Energy Use' from the stock captured by the ECMs; 0 when no ECM reports it.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Use, Measure-Envelope (MMBtu)": {
+          "description": "Sum of the ECMs' 'Efficient Energy Use, Measure-Envelope (MMBtu)' (HVAC and envelope packages).",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Capital Investment, Baseline Unit Cost (USD)": {
+          "description": "Total capital cost of the baseline technology for the stock captured by the ECMs.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Capital Investment, Measure Unit Cost (USD)": {
+          "description": "Total installed cost of the ECMs for the stock they captured.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline Fugitive Methane (MMTons CO2e)": {
+          "description": "Baseline fugitive methane emissions, in million metric tons CO₂-equivalent.",
+          "notes": ["Requires ecm_prep fugitive_emissions; null when not assessed."],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Fugitive Methane (MMTons CO2e)": {
+          "description": "Fugitive methane emissions with the ECMs applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Fugitive Methane Savings (MMTons CO2e)": {
+          "description": "Baseline minus efficient fugitive methane emissions.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline Fugitive Refrigerants (MMTons CO2e)": {
+          "description": "Baseline fugitive refrigerant emissions, in million metric tons CO₂-equivalent.",
+          "notes": ["Requires ecm_prep fugitive_emissions; null when not assessed."],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Fugitive Refrigerants (MMTons CO2e)": {
+          "description": "Fugitive refrigerant emissions with the ECMs applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Fugitive Refrigerants Savings (MMTons CO2e)": {
+          "description": "Baseline minus efficient fugitive refrigerant emissions.",
+          "$ref": "#/definitions/yearSeries"
+        }
+      },
+      "patternProperties": {
+        "^Efficient (Energy Use|CO₂ Emissions|Energy Cost|CO₂ Cost|Energy Use, Measure|Energy Use, Measure-Envelope) ?\\((low|high)\\) \\((MMBtu|MMTons|USD)\\)$": {
+          "description": "Sum of the ECMs' 5th ('low') or 95th ('high') percentile results.",
+          "notes": [
+            "Present when ECM inputs have uncertainty distributions.",
+            "In runs with codes/BPS measures, these keys can also appear without",
+            "input distributions; they then hold the totals excluding the codes/BPS",
+            "measures (with 'low' equal to 'high'), not percentiles.",
+            "The Measure-Envelope '(high)' key is written without a space before '(high)'.",
+            "There are no baseline 'low'/'high' keys here."
+          ],
+          "$ref": "#/definitions/yearSeries"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
