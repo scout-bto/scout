@@ -1,0 +1,495 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://scout.energy.gov/schemas/results-ecm/v1.0.0",
+  "version": "1.0.0",
+  "title": "Scout ECM Results",
+  "description": "Schema for ./results/ecm_results.json, the measure-level results written by run.py.",
+  "notes": [
+    "Top level: one entry per ECM or package, keyed by its name, plus 'On-site Generation'.",
+    "Each ECM entry: filter variables, markets and savings overall and by category,",
+    "and financial metrics (except for the codes/BPS measures).",
+    "Markets and savings results include ECM competition (unless run.py uses no_comp).",
+    "Year keys are strings ('2026', ...); values are rounded to 6 decimal places and can be null.",
+    "Energy keys always say '(MMBtu)': whether the values are site or source energy, and",
+    "whether they are time-sensitive (tsv_metrics), is recorded in 'Energy Output Type' in",
+    "agg_results.json. With tsv_metrics, energy, CO₂, and cost values cover only the selected hours.",
+    "CO₂ in key names uses the subscript character '₂' (U+2082).",
+    "Run options that change the contents:",
+    "trim_vars: only energy use and energy cost keys (plus 'Payback (years)');",
+    "report_custom_yrs: only the selected years (except 'On-site Generation');",
+    "adopt_scn_restrict: only one adoption scenario;",
+    "report_stk (ecm_prep): stock and capital investment keys;",
+    "mkt_fracs: 'Stock Penetration (%)';",
+    "fugitive_emissions (ecm_prep): fugitive methane and refrigerant keys;",
+    "split_fuel and detail_brkout (ecm_prep): the fuel level and category names in 'by Category'."
+  ],
+  "type": "object",
+  "properties": {
+    "On-site Generation": {
+      "description": "Baseline on-site electricity generation (e.g., rooftop solar PV) for the active ECMs' regions and building types.",
+      "$ref": "#/definitions/onsiteGeneration"
+    }
+  },
+  "additionalProperties": {"$ref": "#/definitions/ecm"},
+  "definitions": {
+    "yearSeries": {
+      "description": "Annual values keyed by year.",
+      "type": "object",
+      "propertyNames": {"pattern": "^[0-9]{4}$"},
+      "additionalProperties": {"type": ["number", "null"]}
+    },
+    "ecm": {
+      "description": "Results for one ECM or package.",
+      "type": "object",
+      "required": ["Filter Variables", "Markets and Savings (Overall)", "Markets and Savings (by Category)"],
+      "additionalProperties": false,
+      "properties": {
+        "Filter Variables": {
+          "description": "The regions, building classes, and end uses that apply to the ECM.",
+          "$ref": "#/definitions/filterVariables"
+        },
+        "Markets and Savings (Overall)": {
+          "description": "Annual markets and savings for the ECM, summed across all of its applicable baseline markets, by adoption scenario.",
+          "$ref": "#/definitions/scenarios"
+        },
+        "Markets and Savings (by Category)": {
+          "description": "The same results broken out by region, building class, end use, and (with split_fuel) fuel type, by adoption scenario.",
+          "$ref": "#/definitions/scenariosByCategory"
+        },
+        "Financial Metrics": {
+          "description": "Annual financial metrics for one unit of the ECM; not reported for the codes/BPS measures.",
+          "$ref": "#/definitions/financialMetrics"
+        }
+      }
+    },
+    "filterVariables": {
+      "description": "The categories of the 'by Category' breakout that apply to the ECM.",
+      "type": "object",
+      "required": ["Applicable Regions", "Applicable Building Classes", "Applicable End Uses"],
+      "additionalProperties": false,
+      "properties": {
+        "Applicable Regions": {
+          "description": "Regions the ECM applies to, named as in 'by Category'.",
+          "type": "array", "items": {"type": "string"}
+        },
+        "Applicable Building Classes": {
+          "description": "Building classes the ECM applies to, named as in 'by Category'.",
+          "type": "array", "items": {"type": "string"}
+        },
+        "Applicable End Uses": {
+          "description": "End uses the ECM applies to, named as in 'by Category'.",
+          "type": "array", "items": {"type": "string"}
+        }
+      }
+    },
+    "scenarioName": {
+      "description": "Adoption scenario.",
+      "notes": [
+        "'Technical potential': ECMs capture their full applicable markets immediately.",
+        "'Max adoption potential': ECMs capture their applicable markets",
+        "as the baseline stock turns over."
+      ],
+      "enum": ["Technical potential", "Max adoption potential"]
+    },
+    "scenarios": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/scenarioName"},
+      "additionalProperties": {"$ref": "#/definitions/metricsOverall"}
+    },
+    "scenariosByCategory": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/scenarioName"},
+      "additionalProperties": {"$ref": "#/definitions/metricsByCategory"}
+    },
+    "metricDescriptions": {
+      "description": "Meanings of the markets and savings metrics; shared by the Overall and by Category results.",
+      "notes": [
+        "'Baseline' results cover the ECM's applicable baseline market: all of the stock in that",
+        "market in the year, not only the stock that turns over. After competition, the parts of",
+        "the market captured by competing ECMs, and overlaps between HVAC equipment and envelope",
+        "ECMs, are removed.",
+        "'Efficient' results cover the same market with the ECM applied in the adoption scenario:",
+        "the stock captured by the ECM plus the remaining baseline stock. For fuel-switching ECMs,",
+        "they include the fuel switched to.",
+        "Savings are baseline minus efficient, and are negative when the ECM increases the metric."
+      ]
+    },
+    "metricsOverall": {
+      "description": "Annual markets and savings metrics, keyed by metric name.",
+      "type": "object",
+      "required": ["Baseline Energy Use (MMBtu)", "Efficient Energy Use (MMBtu)"],
+      "properties": {
+        "Baseline Energy Use (MMBtu)": {
+          "description": "Baseline energy use of the ECM's applicable market.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Use (MMBtu)": {
+          "description": "Energy use of the ECM's applicable market with the ECM applied (captured stock plus remaining baseline stock).",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Use, Measure (MMBtu)": {
+          "description": "Part of 'Efficient Energy Use' from the stock captured by the ECM only. Omitted when ecm_prep uses no_eff_capt.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Use, Measure-Envelope (MMBtu)": {
+          "description": "Part of 'Efficient Energy Use, Measure' with envelope components.",
+          "notes": [
+            "HVAC and envelope packages only.",
+            "In 'by Category', this is broken out using the same fractions",
+            "as 'Efficient Energy Use, Measure'."
+          ],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline CO₂ Emissions (MMTons)": {
+          "description": "Baseline CO₂ emissions of the ECM's applicable market, in million metric tons.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient CO₂ Emissions (MMTons)": {
+          "description": "CO₂ emissions with the ECM applied, in million metric tons.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline Energy Cost (USD)": {
+          "description": "Baseline energy cost of the ECM's applicable market.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Energy Cost (USD)": {
+          "description": "Energy cost with the ECM applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline CO₂ Cost (USD)": {
+          "description": "Baseline cost of CO₂ emissions, valued at the CO₂ price.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient CO₂ Cost (USD)": {
+          "description": "Cost of CO₂ emissions with the ECM applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Energy Savings (MMBtu)": {
+          "description": "'Baseline Energy Use' minus 'Efficient Energy Use'.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Avoided CO₂ Emissions (MMTons)": {
+          "description": "'Baseline CO₂ Emissions' minus 'Efficient CO₂ Emissions'.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Energy Cost Savings (USD)": {
+          "description": "'Baseline Energy Cost' minus 'Efficient Energy Cost'.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "CO₂ Cost Savings (USD)": {
+          "description": "'Baseline CO₂ Cost' minus 'Efficient CO₂ Cost'.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Capital Investment, Baseline Unit Cost (USD)": {
+          "description": "Total (not per-unit) capital cost of buying the baseline technology for the stock captured by the ECM.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Capital Investment, Measure Unit Cost (USD)": {
+          "description": "Total (not per-unit) installed cost of the ECM for the stock it captured; for add-on ECMs, includes the cost of the baseline technology.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Stock Penetration (%)": {
+          "description": "Stock captured by the ECM, as a share of applicable baseline stock.",
+          "notes": [
+            "The baseline stock is the total before competition; rounded to 0.1.",
+            "In 'by Category', each category's captured stock is divided by the overall",
+            "total, so the categories sum to the overall value.",
+            "Requires the run.py mkt_fracs option."
+          ],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline Fugitive Methane (MMTons CO2e)": {
+          "description": "Baseline fugitive methane emissions, in million metric tons CO₂-equivalent; null when not assessed.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Fugitive Methane (MMTons CO2e)": {
+          "description": "Fugitive methane emissions with the ECM applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Fugitive Methane Savings (MMTons CO2e)": {
+          "description": "Baseline minus efficient fugitive methane emissions.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Baseline Fugitive Refrigerants (MMTons CO2e)": {
+          "description": "Baseline fugitive refrigerant emissions, in million metric tons CO₂-equivalent; null when not assessed.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Efficient Fugitive Refrigerants (MMTons CO2e)": {
+          "description": "Fugitive refrigerant emissions with the ECM applied.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Fugitive Refrigerants Savings (MMTons CO2e)": {
+          "description": "Baseline minus efficient fugitive refrigerant emissions.",
+          "$ref": "#/definitions/yearSeries"
+        }
+      },
+      "patternProperties": {
+        "^(Baseline|Measure) Stock \\((# homes served|ft\\^2 floor served|units equipment|TBtu (heating|cooling|water heating|refrigeration|cooking) served|giga-lm-years served|giga-CFM-years served)\\)$": {
+          "description": "Requires ecm_prep report_stk num_units. 'Baseline Stock' is all of the stock in the ECM's applicable market after competition; 'Measure Stock' is the stock captured by the ECM, cumulative over the years. Units: '(# homes served)' for residential envelope ECMs; '(ft^2 floor served)' for commercial envelope ECMs and commercial ECMs for other end uses (e.g., computers and electronics); '(units equipment)' for residential equipment ECMs; for commercial equipment ECMs, '(TBtu <end use> served)', '(giga-lm-years served)' for lighting, or '(giga-CFM-years served)' for ventilation.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "^(Baseline|Efficient) (Energy Use|CO₂ Emissions|Energy Cost|CO₂ Cost) \\((low|high)\\) \\((MMBtu|MMTons|USD)\\)$": {
+          "description": "Overall only, when ECM inputs have uncertainty distributions: the 5th ('low') or 95th ('high') percentile; the matching key without '(low)' or '(high)' is the mean.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "^Efficient Energy Use, Measure(-Envelope)? ?\\((low|high)\\) \\(MMBtu\\)$": {
+          "description": "Overall only: 5th or 95th percentile of the captured-stock energy use keys. The Measure-Envelope '(high)' key is written without a space before '(high)'.",
+          "$ref": "#/definitions/yearSeries"
+        },
+        "^Stock Penetration \\((low|high)\\) \\(%\\)$": {
+          "description": "Overall only: 5th or 95th percentile of 'Stock Penetration (%)'.",
+          "$ref": "#/definitions/yearSeries"
+        }
+      },
+      "additionalProperties": false
+    },
+    "metricsByCategory": {
+      "description": "The Overall metrics, each broken out by category.",
+      "notes": [
+        "Nesting: region -> building class -> end use -> [fuel type] -> year.",
+        "Only categories with results are included; a category whose results",
+        "were all removed can be left as an empty object.",
+        "Uncertainty ('low'/'high') and fugitive emissions keys are not broken out."
+      ],
+      "type": "object",
+      "propertyNames": {
+        "not": {"pattern": "\\((low|high)\\)|Fugitive"}
+      },
+      "additionalProperties": {"$ref": "#/definitions/regionLevel"}
+    },
+    "regionLevel": {
+      "description": "Keyed by region.",
+      "notes": [
+        "With detail_brkout 'regions', the regions themselves:",
+        "AIA climate zones ('AIA CZ1'-'AIA CZ5'), 25 EMM regions (e.g., 'TRE', 'MISE'),",
+        "or the 48 contiguous states and DC (two-letter codes).",
+        "Otherwise, groups of regions: 11 EMM groups (e.g., 'Northwest', 'Lakes/Mid-Atl.'),",
+        "the 9 Census divisions for states (e.g., 'New England'), or the AIA climate zones."
+      ],
+      "type": "object",
+      "propertyNames": {
+        "anyOf": [
+          {
+            "description": "AIA climate zones (alt_regions AIA).",
+            "enum": [
+              "AIA CZ1", "AIA CZ2", "AIA CZ3", "AIA CZ4", "AIA CZ5"
+            ]
+          },
+          {
+            "description": "EMM regions (alt_regions EMM, detail_brkout 'regions').",
+            "enum": [
+              "TRE", "FRCC", "MISW", "MISC", "MISE", "MISS", "ISNE", "NYCW", "NYUP",
+              "PJME", "PJMW", "PJMC", "PJMD", "SRCA", "SRSE", "SRCE", "SPPS", "SPPC",
+              "SPPN", "SRSG", "CANO", "CASO", "NWPP", "RMRG", "BASN"
+            ]
+          },
+          {
+            "description": "States and DC (alt_regions State, detail_brkout 'regions').",
+            "enum": [
+              "AL", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "ID", "IL",
+              "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO",
+              "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR",
+              "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI",
+              "WY"
+            ]
+          },
+          {
+            "description": "EMM region groups (alt_regions EMM).",
+            "enum": [
+              "Northwest", "Great Basin", "California", "Rocky Mountains",
+              "Upper Midwest", "Lower Midwest", "Lakes/Mid-Atl.", "Texas",
+              "Southwest", "Southeast", "Northeast"
+            ]
+          },
+          {
+            "description": "Census divisions (alt_regions State).",
+            "enum": [
+              "New England", "Mid Atlantic", "East North Central",
+              "West North Central", "South Atlantic", "East South Central",
+              "West South Central", "Mountain", "Pacific"
+            ]
+          }
+        ]
+      },
+      "additionalProperties": {"$ref": "#/definitions/buildingClassLevel"}
+    },
+    "buildingClassLevel": {
+      "description": "Keyed by building class, each '(New)' or '(Existing)'.",
+      "notes": [
+        "By default: 'Residential' and 'Commercial'.",
+        "With detail_brkout 'buildings': individual building types",
+        "(e.g., 'Single Family Homes', 'Large Offices').",
+        "With detail_brkout 'codes/bps': 'Single Family/Manufactured Homes',",
+        "'Multi Family Homes', and 'Commercial'."
+      ],
+      "type": "object",
+      "propertyNames": {
+        "anyOf": [
+          {
+            "description": "Default building classes.",
+            "enum": [
+              "Residential (New)", "Residential (Existing)",
+              "Commercial (New)", "Commercial (Existing)"
+            ]
+          },
+          {
+            "description": "Building types (detail_brkout 'buildings').",
+            "enum": [
+              "Single Family Homes (New)", "Multi Family Homes (New)", "Manufactured Homes (New)",
+              "Hospitals (New)", "Large Offices (New)", "Small/Medium Offices (New)",
+              "Retail (New)", "Hospitality (New)", "Education (New)",
+              "Assembly/Other (New)", "Warehouses (New)", "Single Family Homes (Existing)",
+              "Multi Family Homes (Existing)", "Manufactured Homes (Existing)", "Hospitals (Existing)",
+              "Large Offices (Existing)", "Small/Medium Offices (Existing)", "Retail (Existing)",
+              "Hospitality (Existing)", "Education (Existing)", "Assembly/Other (Existing)",
+              "Warehouses (Existing)"
+            ]
+          },
+          {
+            "description": "Codes/BPS building classes (detail_brkout 'codes/bps').",
+            "enum": [
+              "Single Family/Manufactured Homes (New)", "Single Family/Manufactured Homes (Existing)",
+              "Multi Family Homes (New)", "Multi Family Homes (Existing)",
+              "Commercial (New)", "Commercial (Existing)"
+            ]
+          }
+        ]
+      },
+      "additionalProperties": {"$ref": "#/definitions/endUseLevel"}
+    },
+    "endUseLevel": {
+      "description": "Keyed by end use.",
+      "notes": ["'(Equip.)' is used for equipment ECMs and '(Env.)' for envelope ECMs."],
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "Heating (Equip.)", "Cooling (Equip.)", "Heating (Env.)", "Cooling (Env.)",
+          "Ventilation", "Lighting", "Water Heating", "Refrigeration", "Cooking",
+          "Computers and Electronics", "Other"
+        ]
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {"$ref": "#/definitions/yearSeries"},
+          {"$ref": "#/definitions/fuelLevel"}
+        ]
+      }
+    },
+    "fuelLevel": {
+      "description": "Keyed by fuel type.",
+      "notes": [
+        "Present only with split_fuel, and only under these end uses:",
+        "'Heating (Equip.)', 'Cooling (Equip.)', 'Heating (Env.)', 'Cooling (Env.)',",
+        "'Water Heating', 'Cooking', and 'Other'.",
+        "These end uses never have a fuel level; their year values sit directly",
+        "under the end use: 'Ventilation', 'Lighting', 'Refrigeration', and",
+        "'Computers and Electronics'.",
+        "Without split_fuel, no end use has a fuel level."
+      ],
+      "type": "object",
+      "propertyNames": {
+        "anyOf": [
+          {
+            "description": "Default fuel types.",
+            "enum": ["Electric", "Non-Electric"]
+          },
+          {
+            "description": "Individual fuel types (detail_brkout 'fuel types').",
+            "enum": ["Electric", "Natural Gas", "Propane", "Distillate/Other", "Biomass"]
+          }
+        ]
+      },
+      "additionalProperties": {"$ref": "#/definitions/yearSeries"}
+    },
+    "financialMetrics": {
+      "description": "Annual financial metrics for one unit of the ECM installed in each year.",
+      "notes": [
+        "Computed from the ECM's per-unit savings without competition,",
+        "so they are the same for both adoption scenarios.",
+        "Not reported for the codes/BPS measures.",
+        "A metric that cannot be calculated is reported as 999."
+      ],
+      "type": "object",
+      "properties": {
+        "Cost of Conserved Energy ($/MMBtu saved)": {
+          "description": "Incremental capital cost / discounted lifetime energy savings.",
+          "notes": ["999 when the energy savings are zero or negative."],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Cost of Conserved CO₂ ($/MTon CO₂ avoided)": {
+          "description": "Incremental capital cost / discounted lifetime avoided CO₂ emissions.",
+          "notes": [
+            "In $ per metric ton of CO₂.",
+            "999 when the avoided emissions are zero or negative."
+          ],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "IRR (%)": {
+          "description": "Internal rate of return on the incremental capital cost.",
+          "notes": [
+            "Based on the ECM's energy cost savings.",
+            "Despite the '(%)' label, stored as a fraction (0.12 = 12%).",
+            "999 when it cannot be calculated."
+          ],
+          "$ref": "#/definitions/yearSeries"
+        },
+        "Payback (years)": {
+          "description": "Simple payback of the incremental capital cost.",
+          "notes": [
+            "Based on the ECM's undiscounted energy cost savings.",
+            "0 when the ECM costs no more than the baseline.",
+            "999 when it does not pay back within 100 years."
+          ],
+          "$ref": "#/definitions/yearSeries"
+        }
+      },
+      "patternProperties": {
+        "^(Cost of Conserved Energy|Cost of Conserved CO₂|IRR|Payback) \\((low|high)\\) \\(.*\\)$": {
+          "description": "The 5th ('low') or 95th ('high') percentile of the metric.",
+          "notes": ["Present when ECM inputs have uncertainty distributions."],
+          "$ref": "#/definitions/yearSeries"
+        }
+      },
+      "additionalProperties": false
+    },
+    "onsiteGeneration": {
+      "description": "Baseline on-site electricity generation (e.g., rooftop solar PV).",
+      "notes": [
+        "From the AEO Reference Case, for the regions and building types of the active ECMs.",
+        "Not affected by ECMs, competition, or adoption scenario.",
+        "Reported as negative values, for all modeled years."
+      ],
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Energy (MMBtu)": {
+          "description": "On-site generation energy; converted to source energy unless site_energy is used.",
+          "$ref": "#/definitions/onsiteMetric"
+        },
+        "CO₂ Emissions (MMTons)": {
+          "description": "Grid CO₂ emissions avoided by on-site generation, in million metric tons.",
+          "$ref": "#/definitions/onsiteMetric"
+        },
+        "Energy Cost (USD)": {
+          "description": "Value of on-site generation at grid electricity prices.",
+          "$ref": "#/definitions/onsiteMetric"
+        }
+      }
+    },
+    "onsiteMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Overall": {"description": "Total across regions and building types.", "$ref": "#/definitions/yearSeries"},
+        "By Category": {
+          "description": "Broken out by region and building type, using the input data names (e.g., 'AIA_CZ1', 'MISE', or 'CA'; 'single family home', 'large office'), not the 'by Category' names used for ECMs.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {"$ref": "#/definitions/yearSeries"}
+          }
+        }
+      }
+    }
+  }
+}
