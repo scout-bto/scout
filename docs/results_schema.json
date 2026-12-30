@@ -98,9 +98,9 @@
               "notes": [
                 "Savings (x): competed savings in this year only, not cumulative.",
                 "Metrics (y): for one unit installed in this year, over the measure lifetime.",
-                "2030 by default; 2020 for public health cost (PHC) runs."
+                "2050 by default; 2020 for public health cost (PHC) runs."
               ],
-              "enum": [2030, 2020]
+              "enum": [2050, 2020]
             },
             "panels": {
               "description": "One scatter panel per financial metric.",
@@ -231,10 +231,10 @@
           "description": "Competed savings in the snapshot year.",
           "properties": {
             "label": {"anyOf": [
-              {"pattern": "^(2030|2020) Site Energy Savings \\(Competed, (TWh|TBtu|Quads|GWh|GW)(, [^()]+ \\([SWI]\\))?\\)$"},
-              {"pattern": "^(2030|2020) Primary Energy Savings \\(Competed, (TWh|TBtu|Quads|GWh|GW), (FF|CE) S-S(, [^()]+ \\([SWI]\\))?\\)$"},
-              {"pattern": "^(2030|2020) Avoided CO₂ Emissions \\(Competed, (Mt|Tt)(, [^()]+ \\([SWI]\\))?\\)$"},
-              {"pattern": "^(2030|2020) Energy Cost Savings \\(Competed, (Billion|Million) \\$(, [^()]+ \\([SWI]\\))?\\)$"}
+              {"pattern": "^(2050|2020) Site Energy Savings \\(Competed, (TWh|TBtu|Quads|GWh|GW)(, [^()]+ \\([SWI]\\))?\\)$"},
+              {"pattern": "^(2050|2020) Primary Energy Savings \\(Competed, (TWh|TBtu|Quads|GWh|GW), (FF|CE) S-S(, [^()]+ \\([SWI]\\))?\\)$"},
+              {"pattern": "^(2050|2020) Avoided CO₂ Emissions \\(Competed, (Mt|Tt)(, [^()]+ \\([SWI]\\))?\\)$"},
+              {"pattern": "^(2050|2020) Energy Cost Savings \\(Competed, (Billion|Million) \\$(, [^()]+ \\([SWI]\\))?\\)$"}
             ]}
           }
         },
